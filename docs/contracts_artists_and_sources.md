@@ -14,6 +14,24 @@ de los contratos numerados. No se migran ni reescriben contratos existentes.
 Los nombres físicos históricos de las tablas se conservan; `template_type`
 ausente significa distribución y `artist` identifica un modelo con dos bolsas.
 
+El mismo contrato numerado de artista se puede elegir en el master del tema
+o como contrato interno de una participación en otra ficha. Para esa participación
+se calculan los beneficiarios con el reparto completo de la versión elegida.
+Se guardan su número, versión y copia económica para reproducir la liquidación;
+no se crea otra definición en la biblioteca anterior de artistas. Por ejemplo,
+el modelo 35% Indyana / 65% Gusty aplicado a una participación de 30 puntos
+asigna 10,5 puntos a Indyana y 19,5 a Gusty. Los demás términos del tema se conservan.
+El contrato ya aplicado al master del mismo tema no vuelve a descontarse de
+su propia participación. La suma por beneficiario mantiene su tratamiento directo.
+
+La biblioteca y la ficha conservan versiones independientes. Editar el modelo
+no actualiza porcentajes en fichas guardadas. Al guardar una nueva referencia,
+el servidor verifica artista, versión histórica, beneficiarios y alcance de cuenta.
+El filtro de reportes por número también reconoce los contratos aplicados dentro
+de participaciones, sin duplicar el ingreso del tema. Las nuevas opciones de la
+pantalla requieren que el servidor anuncie soporte, evitando referencias incompletas
+durante la publicación.
+
 ## Alcance y vigencia
 
 Cada acuerdo puede alcanzar todas las distribuidoras/cuentas, como antes,
@@ -61,6 +79,9 @@ de distribuidora en una obra nueva ni cambian la vigencia económica del tema.
 Para el catálogo histórico pueden cargarse dos acuerdos simultáneos en la ficha.
 ONErpm / gusty_dj conserva distribución 0% Indyana y 100% Gusty.
 FUGA / indyana_records aplica distribución 20% Indyana y 80% Gusty.
+Ese 80% es la bolsa de participaciones; puede repartirse entre Gusty e invitados
+según lo confirmado en la ficha. Por ejemplo, comercialización 20%, Gusty 60%
+e invitado 20% conservan el ingreso completo, sin titulares de master.
 Si un tema genera USD 100 en ONErpm y USD 50 en FUGA, el resultado es
 USD 10 para Indyana y USD 140 para Gusty. La permanencia en ONErpm después
 de la firma no cambia el acuerdo de ese ingreso histórico.
@@ -72,16 +93,30 @@ Con USD 100 resulta Indyana 35 y Gusty 65. No se introduce otro tratamiento
 financiero para esa suma. Si se confirma Gusty 20 y un invitado 10 dentro
 de la bolsa restante, resulta Indyana 35, Gusty 55 e invitado 10.
 El invitado conserva la opción existente de aplicar su propio contrato.
+Con Gusty 10% e invitado 20% en la bolsa de participaciones, el resultado
+consolidado es Indyana 35%, Gusty 45% e invitado 20%.
 
 Cerrar requiere vigencias, acuerdo y porcentajes confirmados, reparto completo
 y validación vigente de códigos. Con invitados pendientes o códigos por validar
 se puede guardar abierto. La aprobación y las verificaciones finales siguen
 en el servidor, incluso si cambia la evidencia después de abrir la ficha.
 
-La fecha exacta del corte histórico de Gusty continúa pendiente de confirmación.
-Abril de 2023 es una referencia aproximada, no una fecha de firma autorizada.
-Esta implementación no fija el día, no clasifica masivamente temas reales,
-no crea los modelos de Gusty en producción y no altera asociaciones.
+El 30/11/2026 el usuario indicó usar el lanzamiento de El Motorcito como referencia
+operativa de inicio. La fecha de lanzamiento es 06/04/2023 y ya estaba acreditada
+en catálogo por consulta exacta del ISRC QZGLS2314303, guardada el 22/05/2026.
+El VideoId TekNmPDc6sA y Apple Music coinciden. Esta fecha es un corte operativo
+por lanzamiento; no acredita el día de firma. Los statements de ONErpm muestran
+consumo desde abril de 2023 y liquidación desde junio de 2023.
+
+Las condiciones propuestas para la biblioteca son catálogo histórico hasta
+05/04/2023 y contrato de artista desde 06/04/2023 inclusive. No se reescribe
+la regla mensual de los reportes personalizados ni se asignan temas masivamente.
+Las referencias sin fecha suficiente conservan revisión manual. La aparición
+posterior en FUGA no acredita por sí sola que una obra sea nueva.
+
+Fuentes públicas de lanzamiento:
+- https://www.youtube.com/watch?v=TekNmPDc6sA
+- https://music.apple.com/us/album/el-motorcito-remix-single/6772334208
 
 ## Verificación
 
@@ -91,8 +126,9 @@ identidad de obras migradas, filtros y versiones históricas. Las pruebas de
 artista, distribución, asociados, Excel, liquidación y explorador existentes
 deben continuar pasando.
 
-La comparación de compatibilidad con la foto de 486 contratos del 17/11/2026,
-usando 2.730 movimientos simulados, produjo exactamente la misma respuesta
+La comparación de compatibilidad con la foto de 488 contratos del 30/11/2026,
+usando 2.742 movimientos simulados, produjo exactamente la misma respuesta
 completa que el código anterior. No es una liquidación nueva ni una auditoría
-del estado vivo de hoy. El control visual intercepta todas las solicitudes
+de ingresos reales. La conservación de las fichas y asociaciones se verifica
+además con una comparación completa de las tablas operativas. El control visual intercepta todas las solicitudes
 de API y guarda únicamente datos de prueba en memoria.

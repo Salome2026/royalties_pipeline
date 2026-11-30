@@ -242,7 +242,8 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
           <PoolsAllocationEditor agreement={source} allocation={agreementAllocation(source, definedModel.split)} canEdit={!busy}
             distributionRecipientsSupported={definedModel.distribution_recipients_supported === true}
             artistOptions={[...new Set([...definedModel.artist_suggestions.artists, ...definedModel.artist_contracts.map((c) => c.artist_name)])]}
-            artistContracts={definedModel.artist_contracts} onChange={editModel} onEditArtist={setEditingArtist} />
+            artistContracts={definedModel.artist_contracts} onChange={editModel} onEditArtist={setEditingArtist}
+            artistModels={definedModel.artist_contract_links_supported ? definedModel.artist_contract_templates : []} />
         </>}
       </section>}
       {model && sourceErrors.length > 0 && <p className={styles.warning}>{sourceErrors.join(" ")}</p>}

@@ -51,3 +51,19 @@ const scopes = [{ ...agreement, id: "one", effective_from: "2026-01-01", source_
 assert.deepEqual(contractErrors(scopes, allocation), []);
 assert(contractErrors([...scopes, { ...scopes[0], id: "other", effective_from: "2026-02-01" }], allocation).some(message => message.includes("superponen")));
 console.log("Artist models: existing editor, 35/65, guests pending then 35/55/10, source scopes, references, dates, notes, associations and immutable inputs: PASS");
+const { artistModelParticipationRule, participationModelError } = await import(artistUrl);
+const otherAgreement = { ...structuredClone(agreement), id: "other-master", effective_from: "2026-02-01", master_pool_percent: 70,
+  owners: [{ name: "Indyana", percent: 100 }], owner_split_mode: "percent",
+  allocation: { ...structuredClone(allocation), principal: "Otro artista", principal_percent: 0, participants: [{ artist: "Gusty DJ", percent: 30, internal_contract_indyana_percent: null }] } };
+const rule = artistModelParticipationRule(model, "Gusty DJ", otherAgreement);
+assert.equal(rule.contract_number, model.number); assert.equal(rule.contract_version, model.version);
+assert.deepEqual(rule.beneficiaries, [{ name: "Indyana", percent: 35 }, { name: "Gusty DJ", percent: 65 }]);
+otherAgreement.allocation.participants[0].rule = rule;
+assert.deepEqual(Object.fromEntries(repartition(otherAgreement, otherAgreement.allocation).map(row => [row.artist, row.percent])), { Indyana: 80.5, "Otro artista": 0, "Gusty DJ": 19.5 });
+assert(participationModelError(model, "Otro artista", otherAgreement));
+assert(participationModelError(model, "Gusty DJ", { ...otherAgreement, contract_number: model.number }));
+assert(participationModelError({ ...model, source_accounts: [{ source: "fuga", account: "indy" }] }, "Gusty DJ", otherAgreement));
+assert.equal(participationModelError({ ...model, source_accounts: [{ source: "fuga", account: "indy" }] }, "Gusty DJ",
+  { ...otherAgreement, source_accounts: [{ source: "fuga", account: "indy" }] }), null);
+assert.deepEqual(model, modelBefore);
+console.log("One numbered artist contract reused for the whole master and a 30% guest share, pinned versions and scope checks: PASS");

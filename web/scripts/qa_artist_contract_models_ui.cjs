@@ -25,15 +25,23 @@ const url = process.argv[3], output = process.argv[4];
       artist_suggestions: { artists: ['Gusty DJ', ...(index ? ['Invitado'] : [])], evidence: [], warnings: [] },
       artist_contracts: [{ artist_name: 'Invitado', is_active: true, version: 1,
         beneficiaries: [{ name: 'Indyana', percent: 50 }, { name: 'Invitado', percent: 50 }] }],
-      artist_contract_templates: [model], first_statement_date: '2026-01-01', statement_income: [],
+      artist_contract_templates: [model], artist_contract_links_supported: true, first_statement_date: '2026-01-01', statement_income: [],
       pool_contracts_supported: true, distribution_recipients_supported: true }]));
+    const guestItem = { ...items[1], isrc: 'ARDL12600003', title: 'Otro master' };
+    items.push(guestItem);
+    const guest = structuredClone(details['ARDL12600002']);
+    Object.assign(guest, guestItem, { artist_contracts: [], artist_suggestions: { artists: ['Otro artista', 'Gusty DJ'], evidence: [], warnings: [] } });
+    guest.split.agreements[0] = { ...structuredClone(agreement), owner_split_mode: 'percent', owners: [{ name: 'Indyana', percent: 100 }],
+      allocation: { ...structuredClone(allocation), principal: 'Otro artista', principal_percent: 0,
+        participants: [{ artist: 'Gusty DJ', percent: 30, internal_contract_indyana_percent: null, rule: { treatment: 'direct' } }] } };
+    details[guest.isrc] = guest;
     // Existing saved discard is intentionally present as a blocked informational code, not a new claim.
     await page.route('**/api/**', async route => {
       const request = route.request(), pathname = new URL(request.url()).pathname;
       const reply = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       if (pathname === '/api/session') return reply({ authenticated: true, user: { username: 'fixture', role: 'admin', canEdit: true } });
       if (pathname === '/api/wml') return reply({ enabled: false });
-      if (pathname === '/api/master-contract-artists') return reply({ items: [] });
+      if (pathname === '/api/master-contract-artists' && request.method() === 'GET') return reply({ items: [] });
       if (pathname === '/api/master-contract-templates') {
         if (request.method() === 'PUT') {
           const payload = request.postDataJSON(); writes.push(payload);
@@ -42,8 +50,8 @@ const url = process.argv[3], output = process.argv[4];
         }
         return reply({ items: [model], source_accounts: [{ source: 'onerpm', account: 'gusty_dj' }, { source: 'fuga', account: 'indy' }] });
       }
-      if (pathname === '/api/master-contracts') return reply({ items, total: 2, offset: 0, source_accounts: [], summary: { open: 2, closed: 0 } });
-      const match = pathname.match(/^\/api\/master-contracts\/(ARDL1260000[12])(\/associations)?$/);
+      if (pathname === '/api/master-contracts') return reply({ items, total: 3, offset: 0, source_accounts: [], summary: { open: 3, closed: 0 } });
+      const match = pathname.match(/^\/api\/master-contracts\/(ARDL1260000[123])(\/associations)?$/);
       if (match) {
         const detail = details[match[1]];
         if (match[2]) return reply({ items: [{ key: '["VIDEO","saved-code","fuga","indy"]', kind: 'VIDEO', code: 'saved-code',
@@ -108,6 +116,22 @@ const url = process.argv[3], output = process.argv[4];
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole('button', { name: 'Volver al catálogo', exact: true }).click();
+    await page.getByRole('button', { name: 'Otro master', exact: true }).click();
+    await page.getByRole('button', { name: /Contrato principal.*Master/ }).click();
+    await page.getByRole('combobox', { name: 'Tratamiento', exact: true }).nth(1).selectOption('artist_contract');
+    await page.getByRole('button', { name: 'Aplicar a esta participación', exact: true }).click();
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await page.getByText('Borrador guardado.', { exact: true }).waitFor();
+    const linked = writes[2].split.agreements[0];
+    assert.equal(linked.master_pool_percent, 70);
+    assert.deepEqual(linked.owners, [{ name: 'Indyana', percent: 100 }]);
+    assert.equal(linked.allocation.participants[0].percent, 30);
+    assert.equal(linked.allocation.participants[0].rule.contract_number, model.number);
+    assert.equal(linked.allocation.participants[0].rule.contract_version, model.version);
+    assert.deepEqual(linked.allocation.participants[0].rule.beneficiaries, [{ name: 'Indyana', percent: 35 }, { name: 'Gusty DJ', percent: 65 }]);
+    assert.equal(details[guest.isrc].artist_contracts.length, 0);
+    await page.screenshot({ path: output + '/same-artist-model-used-in-participation.png', fullPage: true });
+    await page.getByRole('button', { name: 'Volver al catálogo', exact: true }).click();
     await page.getByRole('button', { name: 'Contratos de artistas', exact: true }).click();
     await page.getByRole('button', { name: 'Master y participaciones', exact: true }).click();
     await page.getByRole('button', { name: /10016.*Gusty DJ/ }).click();
@@ -117,7 +141,7 @@ const url = process.argv[3], output = process.argv[4];
     await page.getByText('Versión 3', { exact: true }).waitFor();
     assert.deepEqual(model.source_accounts, [{ source: 'fuga', account: 'indy' }]);
     await page.screenshot({ path: output + '/artist-library-helper.png', fullPage: true });
-    assert.deepEqual(errors, []); assert.deepEqual(unexpected, []); assert.equal(writes.length, 3);
+    assert.deepEqual(errors, []); assert.deepEqual(unexpected, []); assert.equal(writes.length, 4);
     console.log('UI: Contracts remains primary, solo model closes, guest waits, existing guest artist contract applies, notes/references/associations preserved, desktop/mobile: PASS');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

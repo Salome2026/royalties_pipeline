@@ -16,6 +16,8 @@ misma versión de datos del catálogo. Los resúmenes, detalle, conteo de filas,
 Excel, Google Sheet y PDF de ingresos usan ese alcance. Los PDF contractuales
 también intersectan su selección de artistas con los ISRC de esos contratos.
 Los contratos numerados de artista también están disponibles en el selector.
+La pertenencia incluye su uso en el acuerdo del master o en el contrato interno
+de una participación. Seleccionar ambos usos conserva una sola copia del ingreso.
 El nombre histórico `distribution_contract_numbers` se conserva para reproducir
 pedidos anteriores. Los trabajos previos con selección v1 mantienen su alcance.
 Las selecciones nuevas con condiciones por distribuidora/cuenta o contratos de

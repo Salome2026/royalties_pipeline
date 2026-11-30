@@ -1,6 +1,7 @@
 export type ContractBeneficiary = { name: string; percent: number | null };
 
 export type ParticipationRule = {
+  contract_number?: number | null;
   treatment: "direct" | "artist_contract" | "project_owners";
   retained_percent?: number | null;
   retained_recipient?: string;
@@ -90,10 +91,11 @@ export function participantExclusions(allocation: Allocation, previous: string, 
   return excluded;
 }
 
-export function beneficiaryErrors(items: ContractBeneficiary[]): string[] {
+export function beneficiaryErrors(items: ContractBeneficiary[], minimum = 2, maximum = 12): string[] {
   const names = items.map((item) => beneficiaryKey(item.name));
-  if (items.length < 2 || items.length > 12 || names.some((name) => !name) || new Set(names).size !== names.length)
-    return ["Cada beneficiario debe tener un nombre único; se admiten entre dos y doce."];
+  if (items.length < minimum || items.length > maximum || names.some((name) => !name) || new Set(names).size !== names.length)
+    return [minimum === 2 && maximum === 12 ? "Cada beneficiario debe tener un nombre único; se admiten entre dos y doce."
+      : `Cada beneficiario debe tener un nombre único; se admiten entre ${minimum} y ${maximum}.`];
   if (items.some((item) => item.percent === null || !Number.isFinite(item.percent) || item.percent < 0 || item.percent > 100))
     return ["Completá los porcentajes de los beneficiarios entre 0 y 100."];
   return Math.abs(items.reduce((sum, item) => sum + (item.percent || 0), 0) - 100) > tolerance
@@ -205,7 +207,7 @@ export function contractErrors(agreements: MasterAgreement[], fallback: Allocati
       const rows = [{ artist: allocation.principal, rule: allocation.principal_rule }, ...allocation.participants];
       for (const row of rows) {
         if (row.rule?.treatment === "artist_contract" && row.rule.beneficiaries != null) {
-          errors.push(...beneficiaryErrors(row.rule.beneficiaries).map((error) => `${label}: ${error}`));
+          errors.push(...beneficiaryErrors(row.rule.beneficiaries, row.rule.contract_number ? 1 : 2, row.rule.contract_number ? 23 : 12).map((error) => `${label}: ${error}`));
           if (!row.rule.beneficiaries.some((item) => beneficiaryKey(item.name) === beneficiaryKey(row.artist)))
             errors.push(`${label}: el artista debe estar incluido en su contrato.`);
         }

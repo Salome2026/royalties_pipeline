@@ -437,9 +437,10 @@ def contract_beneficiaries(contract: dict[str, Any]) -> list[dict[str, Any]]:
             {"name": contract["artist_name"], "percent": 100 - float(contract["indyana_percent"])}]
 
 
-def validate_contract_beneficiaries(items: list[dict[str, Any]]) -> None:
-    if not 2 <= len(items) <= 12:
-        raise ValueError("El contrato requiere entre dos y doce beneficiarios.")
+def validate_contract_beneficiaries(items: list[dict[str, Any]], *, minimum: int = 2, maximum: int = 12) -> None:
+    if not minimum <= len(items) <= maximum:
+        raise ValueError("El contrato requiere entre dos y doce beneficiarios." if minimum == 2 and maximum == 12
+                         else f"El contrato requiere entre {minimum} y {maximum} beneficiarios.")
     seen: set[str] = set()
     total = 0.0
     for item in items:
@@ -765,7 +766,8 @@ def _validate_pool_allocation(agreement: dict[str, Any], allocation: dict[str, A
         if treatment == "artist_contract":
             beneficiaries = rule.get("beneficiaries")
             if beneficiaries is not None:
-                validate_contract_beneficiaries(beneficiaries)
+                validate_contract_beneficiaries(beneficiaries, minimum=1 if rule.get("contract_number") else 2,
+                                               maximum=23 if rule.get("contract_number") else 12)
                 if key not in {artist_key(item["name"]) for item in beneficiaries}:
                     raise ValueError(f"{label}: el artista debe estar incluido en su contrato.")
                 continue

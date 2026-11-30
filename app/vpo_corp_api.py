@@ -347,12 +347,13 @@ class MasterContractBeneficiary(BaseModel):
 
 
 class MasterParticipationRule(BaseModel):
+    contract_number: int | None = Field(default=None, ge=10010)
     treatment: Literal["direct", "artist_contract", "project_owners"] = "direct"
     retained_percent: float | None = Field(default=None, ge=0, le=100)
     retained_recipient: str = Field(default="Indyana", max_length=200)
     contract_artist: str | None = Field(default=None, max_length=200)
     contract_version: int | None = Field(default=None, ge=1)
-    beneficiaries: list[MasterContractBeneficiary] | None = Field(default=None, min_length=2, max_length=12)
+    beneficiaries: list[MasterContractBeneficiary] | None = Field(default=None, min_length=1, max_length=23)
 
 
 class MasterContractParticipant(BaseModel):
@@ -9494,6 +9495,7 @@ def get_master_contract(
         "artist_suggestions": suggestions,
         "artist_contracts": list(contracts.values()),
         "artist_contract_templates": [row for row in contract_templates if row.get("template_type") == "artist"],
+        "artist_contract_links_supported": not is_wml(),
         "artist_model_proposal": artist_model_proposal,
         "distribution_contracts": distribution_contracts,
         "first_sale_date": first_sale_date,

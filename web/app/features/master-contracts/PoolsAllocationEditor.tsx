@@ -3,12 +3,14 @@
 import { Divide, FilePenLine, Plus, Trash2 } from "lucide-react";
 import styles from "./MasterContractsModule.module.css";
 import { artistBeneficiaries, type ArtistContract } from "./ArtistContractsPanel";
+import type { ArtistContractModel } from "./artistContractModelLogic";
+import { ArtistParticipationContractPicker } from "./ArtistParticipationContractPicker";
 import { beneficiaryKey, distributionRecipients, withDistributionRecipients, simpleMasterAgreement, ownershipTotal, participantExclusions, poolAgreement, type Allocation, type MasterAgreement, type ParticipationRule } from "./contractLogic";
 
 const numberOrNull = (value: string) => value.trim() === "" ? null : Number(value);
 const percent = (value: number) => value.toLocaleString("es-AR", { maximumFractionDigits: 4 });
 
-export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOptions, artistContracts, onChange, onEditArtist, distributionRecipientsSupported, initialOnly = false }: {
+export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOptions, artistContracts, artistModels = [], onChange, onEditArtist, distributionRecipientsSupported, initialOnly = false }: {
   initialOnly?: boolean;
   agreement: MasterAgreement;
   allocation: Allocation;
@@ -16,6 +18,7 @@ export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOp
   distributionRecipientsSupported: boolean;
   artistOptions: string[];
   artistContracts: ArtistContract[];
+  artistModels?: ArtistContractModel[];
   onChange: (agreement: MasterAgreement) => void;
   onEditArtist?: (artist: string) => void;
 }) {
@@ -189,6 +192,8 @@ export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOp
               {canEdit && onEditArtist && row.artist.trim() && <button type="button" className={styles.iconButton} title={`Contrato de ${row.artist}`} aria-label={`Contrato de ${row.artist}`} onClick={() => onEditArtist(row.artist)}><FilePenLine size={16} /></button>}
             </div>
             {rule.treatment === "artist_contract" && <div className={styles.ruleFields}>
+              <ArtistParticipationContractPicker artist={row.artist} agreement={agreement} rule={rule} models={artistModels}
+                canEdit={canEdit} onChange={next => updateRow(index, { rule: next })} />
               {rule.beneficiaries != null ? <div className={styles.ruleReference}>{rule.beneficiaries.map((item, position) => <span key={position}>{item.name}: {percent(item.percent || 0)}%</span>)}</div> : <>
               <label>Retención del contrato %<input type="number" min="0" max="100" step="any" disabled={!canEdit} value={rule.retained_percent ?? ""} onChange={(event) => updateRow(index, { rule: { ...rule, retained_percent: numberOrNull(event.target.value), contract_artist: null, contract_version: null } })} /></label>
               <label>Retención para<input list={optionsId} disabled={!canEdit} value={rule.retained_recipient || ""} onChange={(event) => updateRow(index, { rule: { ...rule, retained_recipient: event.target.value } })} /></label>
@@ -196,7 +201,7 @@ export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOp
               {contract && !contractApplied && <div className={styles.ruleReference}><span>Contrato disponible · versión {contract.version}: {availableBeneficiaries.map((item) => `${item.name}: ${percent(item.percent || 0)}%`).join(" · ")}</span>
                 {canEdit && <button type="button" className={styles.secondaryButton} onClick={() => updateRow(index, { rule: { treatment: "artist_contract", beneficiaries: structuredClone(artistBeneficiaries(contract)), contract_artist: contract.artist_name, contract_version: contract.version } })}>Usar contrato</button>}
               </div>}
-              {rule.contract_artist && <small className={styles.fieldHint}>Contrato: {rule.contract_artist} · versión {rule.contract_version}</small>}
+              {rule.contract_artist && <small className={styles.fieldHint}>Contrato: {rule.contract_number ? `${rule.contract_number} · ` : ""}{rule.contract_artist} · versión {rule.contract_version}</small>}
             </div>}
           </div>;
         })}

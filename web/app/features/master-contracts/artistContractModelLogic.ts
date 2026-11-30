@@ -1,4 +1,4 @@
-import { agreementAllocation, beneficiaryKey, type MasterAgreement } from "./contractLogic";
+import { agreementAllocation, beneficiaryKey, beneficiaryErrors, repartition, type MasterAgreement, type ParticipationRule } from "./contractLogic";
 import type { ContractConditions } from "./distributionContractLogic";
 
 export type ArtistContractModel = ContractConditions & {
@@ -12,6 +12,32 @@ export type ArtistContractModel = ContractConditions & {
   is_default: boolean;
   notes: string;
 };
+
+export function artistModelBeneficiaries(model: ArtistContractModel) {
+  const allocation = model.agreement.allocation;
+  const shares = allocation ? repartition(model.agreement, allocation) : null;
+  if (!shares) return null;
+  const beneficiaries = shares.map(row => ({ name: row.artist, percent: row.percent }));
+  return beneficiaryErrors(beneficiaries, 1, 23).length ? null : beneficiaries;
+}
+
+export function participationModelError(model: ArtistContractModel, artist: string, agreement: MasterAgreement): string | null {
+  if (beneficiaryKey(model.artist_name) !== beneficiaryKey(artist)) return "El contrato corresponde a otro artista.";
+  if (agreement.allocation_model !== "pools") return "Usá el editor con bolsas para aplicar el contrato a esta participación.";
+  if (agreement.contract_number === model.number) return "Este contrato ya define el master y las participaciones del tema. La parte del artista se suma a su master.";
+  const scope = model.source_accounts;
+  if (scope && (!agreement.source_accounts || agreement.source_accounts.some(pair => !scope.some(allowed =>
+    allowed.source === pair.source && allowed.account === pair.account))))
+    return "Revisá los ingresos alcanzados del acuerdo: deben estar comprendidos en las cuentas de este contrato.";
+  return artistModelBeneficiaries(model) ? null : "El contrato del artista necesita un reparto completo.";
+}
+
+export function artistModelParticipationRule(model: ArtistContractModel, artist: string, agreement: MasterAgreement): ParticipationRule {
+  const error = participationModelError(model, artist, agreement);
+  if (error) throw new Error(error);
+  return { treatment: "artist_contract", contract_number: model.number, contract_version: model.version,
+    contract_artist: model.artist_name, beneficiaries: structuredClone(artistModelBeneficiaries(model)!) };
+}
 
 export function applyArtistContractModel(model: ArtistContractModel, target: MasterAgreement,
   fallback: Parameters<typeof agreementAllocation>[1], catalogArtists: string[]): MasterAgreement {

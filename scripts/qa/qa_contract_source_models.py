@@ -7,7 +7,7 @@ import polars as pl
 
 from app.artist_contract_models import propose_artist_model
 from app.contract_scope import matches_income
-from app.distribution_contracts import save_artist_template, validate_distribution_references, list_contract_templates
+from app.distribution_contracts import save_artist_template, validate_distribution_references, list_contract_templates, artist_template_beneficiaries
 from app.master_contracts import suggested_split, validate_split
 from app.royalty_reports.contractual import analyze_contractual_income
 from app.royalty_reports.contract_filter import freeze_filter, filter_income, includes_income, require_filter, use_filter
@@ -51,6 +51,16 @@ def income(amount, source="onerpm", account="gusty_dj", month="2026-06"):
 
 
 class SourceModelTests(unittest.TestCase):
+    def test_latest_gusty_examples_keep_distribution_separate_and_share_remaining_bags(self):
+        historical = distribution(FUGA, 20, 10015)
+        historical['allocation'].update(principal_percent=60, participants=[{'artist':'Invitado','percent':20,'rule':{'treatment':'direct'}}])
+        result = analyze_contractual_income(state([historical]), [income(100,'fuga','indy')])
+        self.assertEqual({r['artist']:r['amount'] for r in result['recipients']}, {'Indyana':20,'Gusty DJ':60,'Invitado':20})
+        artist = artist_agreement()
+        artist['allocation'].update(principal_percent=10, participants=[{'artist':'Invitado','percent':20,'rule':{'treatment':'direct'}}])
+        result = analyze_contractual_income(state([artist]), [income(100)])
+        self.assertEqual({r['artist']:r['amount'] for r in result['recipients']}, {'Indyana':35,'Gusty DJ':45,'Invitado':20})
+
     def test_old_work_two_simultaneous_sources_and_unknown_income_stays_pending(self):
         agreements = [distribution(ONE, 0, 10014), distribution(FUGA, 20, 10015)]
         saved = state(agreements)
@@ -184,6 +194,62 @@ class SourceModelTests(unittest.TestCase):
 class ArtistModelPersistenceTests(unittest.TestCase):
     setUp = distribution_qa.DistributionContractTests.setUp
     save = distribution_qa.DistributionContractTests.save
+
+    def numbered_model(self, **patch_values):
+        return save_artist_template(self.fixture, {'artist_name':'Gusty DJ','name':'Master y participaciones',
+            'agreement':artist_agreement(), **patch_values}, number=None, expected_version=0, actor='tester')
+
+    def participation_agreement(self, model):
+        return {'id':'other','commercialization':'master','allocation_model':'pools','contract_kind':'project',
+            'master_pool_percent':70,'owners':[{'name':'Indyana','percent':100}],'owner_split_mode':'percent',
+            'effective_from':'2026-01-01','effective_until':None,
+            'allocation':{'principal':'Otro artista','principal_percent':0,'participants':[{'artist':'Gusty DJ','percent':30,
+                'rule':{'treatment':'artist_contract','contract_number':model['number'],'contract_version':model['version'],
+                        'contract_artist':'Gusty DJ','beneficiaries':artist_template_beneficiaries(model)}}]}}
+
+    def test_one_model_used_by_master_and_participation_without_duplicating_library(self):
+        model = self.numbered_model()
+        root = {**deepcopy(model['agreement']),'contract_number':model['number'],'contract_version':model['version'],'effective_from':'2026-01-01'}
+        guest = self.participation_agreement(model)
+        original = deepcopy(guest)
+        for agreement in [root,guest]: validate_distribution_references(self.fixture, {'agreements':[agreement]})
+        root_result=analyze_contractual_income(state([root]), [income(100)])
+        guest_result=analyze_contractual_income(state([guest]), [income(100)])
+        self.assertEqual({r['artist']:r['amount'] for r in root_result['recipients']}, {'Indyana':35,'Gusty DJ':65})
+        self.assertEqual({r['artist']:r['amount'] for r in guest_result['recipients']}, {'Indyana':80.5,'Otro artista':0,'Gusty DJ':19.5})
+        self.assertEqual(guest,original)
+        self.assertEqual(len(list_contract_templates(self.fixture)),1)
+        # Filtering by the artist's number also finds the theme using it in a participation.
+        saved=state([guest]); selection=freeze_filter([model['number']],[model],saved)
+        require_filter(selection,[model['number']],saved['release_id'])
+        self.assertTrue(includes_income(selection,ISRC,income(100)))
+        with use_filter(selection): self.assertEqual(filter_income(pl.DataFrame([row(catalog_key='ISRC:'+ISRC)]).lazy()).collect().height,1)
+
+    def test_saved_participation_version_survives_library_edit(self):
+        model=self.numbered_model()
+        guest=self.participation_agreement(model)
+        changed=artist_agreement();changed['master_pool_percent']=60;changed['allocation']['principal_percent']=40
+        newer=save_artist_template(self.fixture,{'artist_name':'Gusty DJ','name':'Master y participaciones','agreement':changed},
+            number=model['number'],expected_version=model['version'],actor='tester')
+        self.assertEqual(newer['version'],2)
+        validate_distribution_references(self.fixture,{'agreements':[guest]})
+        self.assertEqual(guest['allocation']['participants'][0]['rule']['beneficiaries'],[{'name':'Indyana','percent':35},{'name':'Gusty DJ','percent':65}])
+
+    def test_wrong_artist_scope_version_percentages_and_recursive_application_are_rejected(self):
+        model=self.numbered_model(source_accounts=FUGA)
+        valid=self.participation_agreement(model);valid['source_accounts']=FUGA
+        validate_distribution_references(self.fixture,{'agreements':[valid]})
+        bad=[]
+        entry=deepcopy(valid);entry.pop('source_accounts');bad.append(entry)
+        entry=deepcopy(valid);entry['source_accounts']=ONE;bad.append(entry)
+        entry=deepcopy(valid);entry['allocation']['participants'][0]['artist']='Otro';bad.append(entry)
+        entry=deepcopy(valid);entry['allocation']['participants'][0]['rule']['contract_version']=99;bad.append(entry)
+        entry=deepcopy(valid);entry['allocation']['participants'][0]['rule']['beneficiaries'][0]['percent']=36;bad.append(entry)
+        entry=deepcopy(valid);entry.update(contract_number=model['number'],contract_version=model['version']);bad.append(entry)
+        for agreement in bad:
+            with self.subTest(agreement=agreement),self.assertRaises(ValueError):
+                validate_distribution_references(self.fixture,{'agreements':[agreement]})
+
     def test_artist_model_uses_same_numbering_versions_history_and_old_models_unchanged(self):
         old = self.save()
         terms = {"artist_name": "Gusty DJ", "name": "Master y participaciones", "agreement": artist_agreement(), "is_default": True}

@@ -5,7 +5,7 @@ from copy import deepcopy
 import json
 
 import polars as pl
-from app.contract_scope import contract_number, matches_source
+from app.contract_scope import contract_number, contract_numbers, matches_source, participation_contracts
 
 CURRENT = ContextVar('royalty_contract_filter', default=None)
 
@@ -24,12 +24,20 @@ def freeze_filter(numbers, templates, snapshot):
     missing = set(numbers) - known.keys()
     if missing:
         raise ValueError('No existen los contratos: ' + ', '.join(map(str, sorted(missing))))
-    agreements = [{"isrc": row["isrc"], **a} for row in snapshot["contracts"]
-                  for a in row["split"].get("agreements") or [] if contract_number(a) in numbers]
+    agreements = []
+    for row in snapshot["contracts"]:
+        for agreement in row["split"].get("agreements") or []:
+            if not set(numbers) & contract_numbers(agreement, row["split"]):
+                continue
+            captured = {"isrc": row["isrc"], **agreement}
+            if not agreement.get("allocation") and list(participation_contracts(agreement, row["split"])):
+                captured["allocation"] = {key: deepcopy(row["split"].get(key)) for key in
+                    ("principal", "principal_percent", "principal_rule", "participants", "indyana_percent", "apply_guest_contracts")}
+            agreements.append(captured)
     selected = sorted({row["isrc"] for row in agreements})
     if not selected:
         raise ValueError('Los contratos seleccionados no tienen temas vinculados.')
-    scoped = any(a.get("source_accounts") or a.get("contract_number") for a in agreements)
+    scoped = any(a.get("source_accounts") or a.get("contract_number") or list(participation_contracts(a)) for a in agreements)
     return {'schema_version': 2 if scoped else 1, 'release_id': snapshot['release_id'],
             'numbers': numbers, 'isrcs': selected,
             'templates': deepcopy([known[n] for n in numbers]),
@@ -52,7 +60,7 @@ def require_filter(snapshot, numbers, release):
             raise ValueError('Faltan los acuerdos de la selección de contratos.')
         for agreement in agreements:
             if (not isinstance(agreement, dict) or agreement.get('isrc') not in snapshot['isrcs']
-                    or contract_number(agreement) not in snapshot['numbers']):
+                    or not contract_numbers(agreement) & set(snapshot['numbers'])):
                 raise ValueError('La selección de acuerdos está incompleta.')
             source_accounts(agreement)
             if agreement.get('effective_from'):

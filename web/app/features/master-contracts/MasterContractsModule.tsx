@@ -69,6 +69,7 @@ export type ContractDetail = ContractItem & {
   artist_contracts: ArtistContract[];
   distribution_contracts?: DistributionContract[];
   artist_contract_templates?: ArtistContractModel[];
+  artist_contract_links_supported?: boolean;
   artist_model_proposal?: { numbers: number[]; message: string } | null;
   first_sale_date: string | null;
   first_sale_precision: "day" | "month" | null;
@@ -403,6 +404,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
               {activeAgreement && <PoolsAllocationEditor agreement={activeAgreement} allocation={allocation} canEdit={canEditCurrent}
                 distributionRecipientsSupported={detail.distribution_recipients_supported === true}
                 artistOptions={artistOptions} artistContracts={detail.artist_contracts} onEditArtist={setEditingArtist}
+                artistModels={detail.artist_contract_links_supported ? detail.artist_contract_templates : []}
                 onChange={(next) => updateDraft({ agreements: agreements.map((item) => item.id === next.id ? next : item) })} />}
               <div className={styles.totalsGrid}>
                 {!(activeAgreement?.commercialization === "master" && activeAgreement.contract_kind !== "project") && <>

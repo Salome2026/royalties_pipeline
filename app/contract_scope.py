@@ -55,3 +55,23 @@ def contract_number(agreement: dict) -> int | None:
 
 def contract_version(agreement: dict) -> int | None:
     return agreement.get("contract_version") or agreement.get("distribution_contract_version")
+
+
+def contains_scope(container: dict, child: dict) -> bool:
+    allowed, selected = source_accounts(container), source_accounts(child)
+    return allowed is None or (selected is not None and all(pair in allowed for pair in selected))
+
+
+def participation_contracts(agreement: dict, fallback: dict | None = None):
+    allocation = agreement.get("allocation") or fallback or {}
+    for row in [{"artist": allocation.get("principal"), "rule": allocation.get("principal_rule")},
+                *(allocation.get("participants") or [])]:
+        if (row.get("rule") or {}).get("contract_number") is not None:
+            yield row
+
+
+def contract_numbers(agreement: dict, fallback: dict | None = None) -> set[int]:
+    values = {row["rule"]["contract_number"] for row in participation_contracts(agreement, fallback)}
+    if contract_number(agreement) is not None:
+        values.add(contract_number(agreement))
+    return values
