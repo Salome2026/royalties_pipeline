@@ -1,4 +1,4 @@
-# Búsqueda del reporte por contrato de distribución
+# Búsqueda del reporte por contrato
 
 Debajo de Palabras clave, el reporte acepta hasta 100 números de contrato separados
 por comas. Buscar contratos permite filtrar por número, sello o subsello y agregar
@@ -15,8 +15,17 @@ La selección y las asociaciones se congelan en el manifiesto del trabajo con la
 misma versión de datos del catálogo. Los resúmenes, detalle, conteo de filas,
 Excel, Google Sheet y PDF de ingresos usan ese alcance. Los PDF contractuales
 también intersectan su selección de artistas con los ISRC de esos contratos.
-El filtro agrupa temas vinculados; las vigencias siguen siendo responsabilidad
-del cálculo contractual existente y no alteran el ingreso histórico del tema.
+Los contratos numerados de artista también están disponibles en el selector.
+El nombre histórico `distribution_contract_numbers` se conserva para reproducir
+pedidos anteriores. Los trabajos previos con selección v1 mantienen su alcance.
+Las selecciones nuevas con condiciones por distribuidora/cuenta o contratos de
+artista fijan los acuerdos aplicables en el manifiesto v2. Seleccionar varios
+contratos toma la unión de sus ingresos por tema, alcance y vigencia, sin duplicar
+filas. Una vigencia incompleta permite seleccionar el ingreso; el cálculo
+contractual lo conserva pendiente. Sin números, las palabras clave conservan
+su búsqueda amplia e incluyen también ingresos sin contrato.
+
+El modelo operativo se explica en [Contratos por tema y alcances](contracts_artists_and_sources.md).
 
 Los ISRC nativos tienen prioridad sobre UPC o videos compartidos. Los ingresos
 sin ISRC solo entran si las asociaciones publicadas resuelven un único ISRC,

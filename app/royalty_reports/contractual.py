@@ -8,6 +8,7 @@ from collections import defaultdict
 from typing import Any
 
 from app.master_contracts import validate_split, _period_start, _period_end, distribution_recipient_rows
+from app.contract_scope import matches_income
 
 
 def beneficiary_key(value: str) -> str:
@@ -103,8 +104,10 @@ def analyze_contractual_income(snapshot: dict, income: list[dict]) -> dict[str, 
             catalog[row["_contract_reference"]] = {"isrc": row["_contract_reference"],
                 "title": row.get("title") or "Sin título", "contract_isrc": row["_contract_isrc"], "display_isrc": ""}
     contracts = {row["isrc"]: row for row in snapshot["contracts"]}
+    scoped_roots = {root for root, saved in contracts.items()
+                    if any(a.get("source_accounts") is not None for a in saved.get("split", {}).get("agreements") or [])}
     monthly: dict[str, float] = defaultdict(float)
-    by_isrc: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    by_isrc: dict[str, dict[tuple, float]] = defaultdict(lambda: defaultdict(float))
     pending: dict[tuple, dict] = {}
     total = 0.0
     units = raw_rows = 0
@@ -128,7 +131,9 @@ def analyze_contractual_income(snapshot: dict, income: list[dict]) -> dict[str, 
         sources.add(row.get("source"))
         item = row.get("_contract_reference") or row.get("isrc")
         if item in catalog:
-            by_isrc[item][month] += amount
+            # Preserve the original summation order for existing general agreements.
+            scoped = (catalog[item].get("contract_isrc") or item) in scoped_roots
+            by_isrc[item][month, row.get("source") if scoped else None, row.get("account") if scoped else None] += amount
         else:
             unassigned(row.get("isrc") or row.get("upc") or row.get("_income_reference") or f"TEXT:{row.get('title') or ''}", row.get("title") or "Sin título", month, amount, "Sin contrato de ISRC asociado")
 
@@ -148,16 +153,16 @@ def analyze_contractual_income(snapshot: dict, income: list[dict]) -> dict[str, 
             except (ValueError, TypeError, KeyError, ZeroDivisionError):
                 error = "Contrato inválido; requiere revisión"
         if error:
-            for month, amount in by_isrc[isrc].items():
+            for (month, _, _), amount in by_isrc[isrc].items():
                 unassigned(isrc, track["title"], month, amount, error)
             continue
         for agreement, shares in zip(agreements, shares_by_agreement):
-            start = _period_start(agreement["effective_from"])
-            end = _period_end(agreement["effective_until"]) if agreement.get("effective_until") else _period_start(snapshot["as_of"])
-            amount = sum(value for month, value in by_isrc[isrc].items() if start <= _period_start(month) <= end)
+            selected = [value for (month, source, account), value in by_isrc[isrc].items()
+                        if matches_income(agreement, {"statement_month": month, "source": source, "account": account}, snapshot["as_of"])]
+            amount = sum(selected)
             covered += amount
             allocations.append({"isrc": isrc, "amount_usd": amount, "shares": shares, "version": saved["version"],
-                "has_income": any(start <= _period_start(month) <= end for month in by_isrc[isrc])})
+                "has_income": bool(selected)})
             for share in shares:
                 key = beneficiary_key(share["artist"])
                 recipient = beneficiaries.setdefault(key, {"artist": share["artist"], "raw_amount_usd": 0.0, "partner": False, "components": [0.0, 0.0, 0.0]})
@@ -167,10 +172,10 @@ def analyze_contractual_income(snapshot: dict, income: list[dict]) -> dict[str, 
                 label = share["label"]
                 bucket = 0 if label in {"Titular del master", "Distribución", "Reparto guardado"} else 2 if label.startswith("Contrato de") else 1
                 recipient["components"][bucket] += contribution
-        for month, amount in by_isrc[isrc].items():
-            day = _period_start(month)
-            if not any(_period_start(a["effective_from"]) <= day <= (_period_end(a["effective_until"]) if a.get("effective_until") else _period_start(snapshot["as_of"])) for a in agreements):
-                unassigned(isrc, track["title"], month, amount, "Fuera de la vigencia guardada")
+        for (month, source, account), amount in by_isrc[isrc].items():
+            if not any(matches_income(a, {"statement_month": month, "source": source, "account": account}, snapshot["as_of"]) for a in agreements):
+                reason = "Fuera de la vigencia o alcance guardados" if any(a.get("source_accounts") for a in agreements) else "Fuera de la vigencia guardada"
+                unassigned(isrc, track["title"], month, amount, reason)
 
     raw_pending = sum(row["amount_usd"] for row in pending.values())
     if not math.isclose(total, covered + raw_pending, abs_tol=0.00001):

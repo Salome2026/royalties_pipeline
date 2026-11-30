@@ -4,6 +4,12 @@ Fecha: 2026-05-23
 
 ## Ayuda memoria
 
+Actualización 30/11/2026. La definición vigente de contratos por tema y los
+ejemplos aprobados están en [Contratos por tema y alcances](contracts_artists_and_sources.md).
+El catálogo histórico usa distribución según cuenta. Las obras nuevas usan
+contrato de artista con master 70% y participaciones 30%. No inferir la
+fecha exacta de firma a partir del apodo de un lanzamiento o de una migración.
+
 Cuando Ruben diga "vamos a trabajar con reportes de Gusty", retomar desde este
 criterio antes de tocar codigo o datos.
 

@@ -8,7 +8,8 @@ const uri = (text) => `data:text/javascript;base64,${Buffer.from(text).toString(
 const logicUrl = uri(compile(source("contractLogic.ts")));
 const editor = source("MasterAgreementsEditor.tsx");
 const visible = editor.slice(editor.indexOf("export function visibleAgreements"), editor.indexOf("export function MasterAgreementsEditor"));
-const bulkUrl = uri(compile(source("bulkContractLogic.ts")).replace('"./contractLogic"', JSON.stringify(logicUrl)).replace('"./MasterAgreementsEditor"', JSON.stringify(uri(compile(visible)))));
+const artistUrl = uri(compile(source("artistContractModelLogic.ts")).replace('"./contractLogic"', JSON.stringify(logicUrl)));
+const bulkUrl = uri(compile(source("bulkContractLogic.ts")).replace('"./contractLogic"', JSON.stringify(logicUrl)).replace('"./MasterAgreementsEditor"', JSON.stringify(uri(compile(visible)))).replace('"./artistContractModelLogic"', JSON.stringify(artistUrl)));
 const { applyContractModel, closingErrors, participantDifference, modelErrors, participantSignature, matchingModelPeriods } = await import(bulkUrl);
 const allocation = { principal: "La Juntada", principal_percent: 20, indyana_percent: 70, apply_guest_contracts: false,
   participants: [{ artist: "Sergio Torres", percent: 10, internal_contract_indyana_percent: null }] };

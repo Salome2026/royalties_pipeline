@@ -6,8 +6,10 @@ import styles from "./MasterContractsModule.module.css";
 import { PoolsAllocationEditor } from "./PoolsAllocationEditor";
 import { beneficiaryKey, type Allocation, type MasterAgreement } from "./contractLogic";
 import { distributionContractLabel, distributionTemplateErrors, type DistributionContract } from "./distributionContractLogic";
+import type { ContractConditions } from "./distributionContractLogic";
+import { ContractConditionsEditor } from "./ContractConditionsEditor";
 
-type Draft = { number: number | null; label: string; sublabel: string; notes: string; version: number; agreement: MasterAgreement };
+type Draft = ContractConditions & { number: number | null; label: string; sublabel: string; notes: string; version: number; agreement: MasterAgreement };
 const blankAllocation: Allocation = { principal: "", indyana_percent: null, principal_percent: null, participants: [], apply_guest_contracts: false };
 const blankDraft = (): Draft => ({ number: null, label: "", sublabel: "", notes: "", version: 0,
   agreement: { id: "distribution-template", label: "Reparto inicial", commercialization: "distribution", allocation_model: "pools",
@@ -15,6 +17,7 @@ const blankDraft = (): Draft => ({ number: null, label: "", sublabel: "", notes:
 function contractDraft(item: DistributionContract): Draft {
   const draft = blankDraft();
   return { number: item.number, label: item.label, sublabel: item.sublabel, notes: item.notes, version: item.version,
+    source_accounts: structuredClone(item.source_accounts), catalog_from: item.catalog_from, catalog_until: item.catalog_until,
     agreement: { ...draft.agreement, master_pool_percent: item.master_pool_percent, company_name: item.company_name,
       distribution_recipients: structuredClone(item.distribution_recipients) } };
 }
@@ -46,6 +49,7 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
     : JSON.stringify(draft) !== JSON.stringify(blankDraft());
   const filtered = useMemo(() => items.filter((item) => beneficiaryKey(distributionContractLabel(item)).includes(beneficiaryKey(query))), [items, query]);
   const errors = distributionTemplateErrors(draft.agreement);
+  if (draft.source_accounts && !draft.source_accounts.length) errors.push("Seleccioná el alcance del contrato.");
   const duplicate = items.find((item) => item.number !== draft.number && beneficiaryKey(item.label) === beneficiaryKey(draft.label)
     && beneficiaryKey(item.sublabel) === beneficiaryKey(draft.sublabel));
   if (duplicate) errors.push(`El sello y subsello ya pertenecen al contrato nro. ${duplicate.number}. Usá un subsello diferente.`);
@@ -56,6 +60,7 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
     try {
       const response = await fetch("/api/master-contract-distribution", { method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ number: draft.number, label: draft.label, sublabel: draft.sublabel, notes: draft.notes,
+          source_accounts: draft.source_accounts, catalog_from: draft.catalog_from, catalog_until: draft.catalog_until,
           master_pool_percent: draft.agreement.master_pool_percent, company_name: draft.agreement.company_name,
           distribution_recipients: draft.agreement.distribution_recipients ?? null, expected_version: draft.version }) });
       const data = await response.json();
@@ -98,6 +103,7 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
         <PoolsAllocationEditor initialOnly agreement={draft.agreement} allocation={blankAllocation} canEdit={canEdit && !saving}
           artistOptions={[]} artistContracts={[]} distributionRecipientsSupported onEditArtist={() => {}}
           onChange={(agreement) => setDraft({ ...draft, agreement })} />
+        <ContractConditionsEditor value={draft} onChange={patch => setDraft({ ...draft, ...patch })} disabled={!canEdit || saving} catalogConditions />
         {changed && errors.map((error) => <p className={styles.warning} key={error}>{error}</p>)}
         <label className={styles.notesLabel}>Notas<textarea rows={3} maxLength={3000} disabled={!canEdit || saving} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
         <p className={styles.fieldHint}>Al aplicar el contrato se completan estos campos. Cada tema conserva su reparto y su vigencia.</p>

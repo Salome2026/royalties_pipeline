@@ -17,7 +17,7 @@ export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOp
   artistOptions: string[];
   artistContracts: ArtistContract[];
   onChange: (agreement: MasterAgreement) => void;
-  onEditArtist: (artist: string) => void;
+  onEditArtist?: (artist: string) => void;
 }) {
   const isMaster = agreement.commercialization === "master";
   const isProject = agreement.contract_kind === "project";
@@ -71,7 +71,7 @@ export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOp
       <div className={styles.ownerRows}>{entries.map((entry, index) => <div className={styles.ownerRow} key={index}>
         <label>{entry.kind === "principal" ? "Artista principal" : "Titular / participante"}<input list={optionsId} disabled={!canEdit} value={entry.name} onChange={(event) => change(entry, event.target.value, entry.percent)} /></label>
         <label>% del ingreso total<input type="number" min="0" max="100" step="any" disabled={!canEdit} value={entry.percent ?? ""} onChange={(event) => change(entry, entry.name, numberOrNull(event.target.value))} /></label>
-        {canEdit && entry.name.trim() && <button type="button" className={styles.iconButton} title={`Contrato de ${entry.name}`} onClick={() => onEditArtist(entry.name)}><FilePenLine size={16} /></button>}
+        {canEdit && onEditArtist && entry.name.trim() && <button type="button" className={styles.iconButton} title={`Contrato de ${entry.name}`} onClick={() => onEditArtist(entry.name)}><FilePenLine size={16} /></button>}
         {canEdit && entry.kind !== "principal" && <button type="button" className={styles.iconButton} title={`Quitar ${entry.name || "participante"}`} onClick={() => {
           const next = structuredClone(simple);
           if (entry.kind === "owner") next.owners.splice(entry.index, 1);
@@ -183,10 +183,10 @@ export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOp
               <label>Tratamiento<select disabled={!canEdit} value={rule.treatment} onChange={(event) => updateRow(index, { rule: {
                 treatment: event.target.value as ParticipationRule["treatment"], retained_percent: null, retained_recipient: "Indyana",
               } })}>
-                <option value="direct">Cobro directo</option><option value="artist_contract">Aplicar contrato del artista</option>
+                <option value="direct">{isMaster && agreement.owners.some(owner => beneficiaryKey(owner.name) === beneficiaryKey(row.artist)) ? "Sumar a su participación del master" : "Cobro directo"}</option><option value="artist_contract">Aplicar contrato del artista</option>
                 {isMaster && isProject && <option value="project_owners">Repartir entre socios</option>}
               </select></label>
-              {canEdit && row.artist.trim() && <button type="button" className={styles.iconButton} title={`Contrato de ${row.artist}`} aria-label={`Contrato de ${row.artist}`} onClick={() => onEditArtist(row.artist)}><FilePenLine size={16} /></button>}
+              {canEdit && onEditArtist && row.artist.trim() && <button type="button" className={styles.iconButton} title={`Contrato de ${row.artist}`} aria-label={`Contrato de ${row.artist}`} onClick={() => onEditArtist(row.artist)}><FilePenLine size={16} /></button>}
             </div>
             {rule.treatment === "artist_contract" && <div className={styles.ruleFields}>
               {rule.beneficiaries != null ? <div className={styles.ruleReference}>{rule.beneficiaries.map((item, position) => <span key={position}>{item.name}: {percent(item.percent || 0)}%</span>)}</div> : <>

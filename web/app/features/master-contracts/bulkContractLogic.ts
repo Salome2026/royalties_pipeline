@@ -1,6 +1,16 @@
 import { agreementAllocation, beneficiaryKey, contractErrors, previewAllocation, type MasterAgreement } from "./contractLogic";
 import { visibleAgreements } from "./MasterAgreementsEditor";
 import type { ContractDetail, Split } from "./MasterContractsModule";
+import { applyArtistContractModel, type ArtistContractModel } from "./artistContractModelLogic";
+
+export function applyArtistToDetail(model: ArtistContractModel, detail: ContractDetail, selection: { index: number; from: string; until: string }): Split {
+  const agreements = structuredClone(detailAgreements(detail));
+  const target = agreements[selection.index];
+  if (!target) throw new Error("Elegí un contrato válido.");
+  agreements[selection.index] = applyArtistContractModel(model, { ...target, effective_from: selection.from || null,
+    effective_until: selection.until || null }, detail.split, detail.artist_suggestions.artists);
+  return { ...structuredClone(detail.split), has_contract: true, agreements, agreement_confirmed: true };
+}
 
 export type ContractModel = Pick<ContractDetail, "isrc" | "title" | "split" | "version" | "closed" | "first_statement_date" | "participant_proposal"> & {
   artist_suggestions: Pick<ContractDetail["artist_suggestions"], "artists">;
@@ -26,6 +36,8 @@ export function applyContractModel(model: ContractModel, modelIndex: number, tar
     distribution_recipients: structuredClone(source.distribution_recipients),
     distribution_contract_number: source.distribution_contract_number,
     distribution_contract_version: source.distribution_contract_version,
+    contract_number: source.contract_number, contract_version: source.contract_version,
+    source_accounts: structuredClone(source.source_accounts),
     owners: structuredClone(source.owners), allocation,
     effective_from: from, effective_until: until,
   };

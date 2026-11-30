@@ -3,6 +3,7 @@
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import styles from "./MasterContractsModule.module.css";
 import { agreementAllocation, nextAgreementStart, periodBoundary, poolAgreement, type Allocation, type MasterAgreement } from "./contractLogic";
+import { ContractConditionsEditor } from "./ContractConditionsEditor";
 export type { MasterAgreement } from "./contractLogic";
 
 export type MasterOwner = { name: string; percent: number | null };
@@ -34,7 +35,7 @@ export function visibleAgreements(agreements: MasterAgreement[] | undefined, spl
   }];
 }
 
-export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit, artistOptions, firstStatementDate, openId, onOpenChange, onChange, canAdd = true }: {
+export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit, artistOptions, firstStatementDate, openId, onOpenChange, onChange, canAdd = true, showConditions = true }: {
   agreements: MasterAgreement[];
   fallbackAllocation: Allocation;
   canEdit: boolean;
@@ -44,6 +45,7 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
   onOpenChange: (id: string | null) => void;
   onChange: (agreements: MasterAgreement[]) => void;
   canAdd?: boolean;
+  showConditions?: boolean;
 }) {
 
   function update(index: number, patch: Partial<MasterAgreement>) {
@@ -99,7 +101,8 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
                     const resetProject = commercialization === "distribution" && (allocation.principal_rule?.treatment === "project_owners" || allocation.participants.some((row) => row.rule?.treatment === "project_owners"));
                     if (resetProject && !window.confirm("En distribución, las participaciones entre socios pasarán a cobro directo. ¿Continuar?")) return;
                     update(index, { commercialization,
-                      ...(commercialization !== "distribution" ? { distribution_recipients: undefined, distribution_contract_number: undefined, distribution_contract_version: undefined } : {}),
+                      ...(commercialization !== agreement.commercialization ? { contract_number: undefined, contract_version: undefined,
+                        distribution_recipients: undefined, distribution_contract_number: undefined, distribution_contract_version: undefined } : {}),
                       ...(resetProject ? { contract_kind: "simple", allocation: { ...allocation,
                         principal_rule: allocation.principal_rule?.treatment === "project_owners" ? { treatment: "direct" } : allocation.principal_rule,
                         participants: allocation.participants.map((row) => row.rule?.treatment === "project_owners" ? { ...row, rule: { treatment: "direct" } } : row),
@@ -119,6 +122,7 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
                   {!agreement.effective_until && <span className={styles.fieldHint}>Actual</span>}
                 </label>
               </div>
+              {showConditions && <ContractConditionsEditor value={agreement} onChange={patch => update(index, patch)} disabled={!canEdit} />}
               {index === 0 && firstStatementDate && <p className={styles.fieldHint}>Primer statement registrado: {firstStatementDate}</p>}
               {agreement.commercialization === "master" && agreement.contract_kind === "project" && agreement.allocation_model !== "pools" && <div className={styles.ownerSection}>
                 <div className={styles.sectionHeading}><h3>Titulares del master</h3><span>Total master {ownerTotal.toLocaleString("es-AR", { maximumFractionDigits: 2 })}%</span></div>

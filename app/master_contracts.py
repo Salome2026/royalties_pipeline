@@ -636,8 +636,10 @@ def validate_split(split: dict[str, Any], closed: bool, future_reports_selected:
         if len(agreements) > 20:
             raise ValueError("Se admiten hasta veinte contratos por ISRC.")
         ids: set[str] = set()
-        intervals: list[tuple[date, date, str]] = []
+        intervals: list[tuple[date, date, str, dict]] = []
+        from app.contract_scope import source_accounts, scopes_overlap
         for index, agreement in enumerate(agreements, start=1):
+            source_accounts(agreement)
             agreement_id = str(agreement.get("id") or "").strip()
             if not agreement_id or agreement_id in ids:
                 raise ValueError("Cada contrato debe tener un identificador único.")
@@ -660,7 +662,7 @@ def validate_split(split: dict[str, Any], closed: bool, future_reports_selected:
             if start_date and end_date and start_date > end_date:
                 raise ValueError(f"{label}: la vigencia hasta es anterior a la vigencia desde.")
             if start_date:
-                intervals.append((start_date, end_date or date.max, label))
+                intervals.append((start_date, end_date or date.max, label, agreement))
             owners = agreement.get("owners") or []
             if commercialization == "distribution" and owners:
                 raise ValueError(f"{label}: una distribución no lleva titulares de master.")
@@ -676,10 +678,10 @@ def validate_split(split: dict[str, Any], closed: bool, future_reports_selected:
             else:
                 _validate_allocation(agreement.get("allocation") or split, owners, commercialization, closed, label)
         intervals.sort(key=lambda interval: interval[0])
-        for previous, current in zip(intervals, intervals[1:]):
-            # End dates include the whole day; an open end reserves every subsequent day.
-            if current[0] <= previous[1]:
-                raise ValueError(f"{previous[2]} y {current[2]}: las vigencias se superponen. El siguiente contrato debe comenzar después del último día del anterior.")
+        for index, current in enumerate(intervals):
+            for previous in intervals[:index]:
+                if current[0] <= previous[1] and scopes_overlap(previous[3], current[3]):
+                    raise ValueError(f"{previous[2]} y {current[2]}: las vigencias se superponen para la misma distribuidora/cuenta. El siguiente contrato debe comenzar después del último día del anterior.")
     else:
         if closed and (split.get("master_type") == "pending" or split.get("has_contract") is None):
             raise ValueError("Para cerrar, indicá el tipo de master y si existe contrato.")
@@ -841,6 +843,12 @@ def save_split(
     actor: str,
 ) -> dict[str, Any]:
     from app.distribution_contracts import validate_distribution_references
+    from copy import deepcopy
+    from app.contract_scope import source_accounts
+    split = deepcopy(split)
+    for agreement in split.get("agreements") or []:
+        if agreement.get("source_accounts") is not None:
+            agreement["source_accounts"] = source_accounts(agreement)
     validate_distribution_references(conn, split)
     future_reports_selected = False  # Retired field retained only for old history readers.
     if split.get("code_association_overrides") and not is_postgres_connection(conn):

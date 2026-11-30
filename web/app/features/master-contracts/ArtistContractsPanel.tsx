@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { ArrowLeft, FilePenLine, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import styles from "./MasterContractsModule.module.css";
 import { beneficiaryErrors, beneficiaryKey, type ContractBeneficiary } from "./contractLogic";
+import { ArtistContractModelsPanel } from "./ArtistContractModelsPanel";
+import type { ArtistContractModel } from "./artistContractModelLogic";
 
 export type ArtistContract = {
   artist_key: string;
@@ -42,14 +44,16 @@ function contractDraft(item: ArtistContract): Draft {
   return { ...item, beneficiaries: structuredClone(artistBeneficiaries(item)) };
 }
 
-export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist, onSaved }: {
+export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist, onSaved, onModelsSaved }: {
   canEdit: boolean;
   onBack: () => void;
   onMessage: (message: Message | null) => void;
   initialArtist?: string;
   onSaved?: (items: ArtistContract[]) => void;
+  onModelsSaved?: (models: ArtistContractModel[]) => void;
 }) {
   const [items, setItems] = useState<ArtistContract[]>([]);
+  const [modelsOpen, setModelsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Draft>(blankDraft);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -139,6 +143,7 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
     setDraft({ ...draft, beneficiaries: draft.beneficiaries.map((item, position) => position === index ? { ...item, ...patch } : item) });
   }
 
+  if (modelsOpen) return <ArtistContractModelsPanel canEdit={canEdit} initialArtist={initialArtist} onMessage={onMessage} onSaved={onModelsSaved} onBack={() => setModelsOpen(false)} />;
   return (
     <section className={styles.workspace} onKeyDown={(event) => {
       if (initialArtist && event.key === "Escape") {
@@ -151,6 +156,9 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
           if (!changed || window.confirm("Hay cambios sin guardar. ¿Volver al catálogo?")) onBack();
         }}><ArrowLeft size={19} /></button>
         <div className={styles.heading}><span>Contratos</span><h1>Contratos de artistas</h1></div>
+        <button type="button" className={styles.secondaryButton} disabled={saving} onClick={() => {
+          if (!changed || window.confirm("Hay cambios sin guardar. ¿Continuar?")) setModelsOpen(true);
+        }}>Master y participaciones</button>
         <button type="button" className={styles.iconButton} title="Actualizar contratos" aria-label="Actualizar contratos" disabled={loading} onClick={() => void load()}><RefreshCw size={18} /></button>
       </header>
       <div className={styles.artistLayout}>

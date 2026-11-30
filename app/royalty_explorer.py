@@ -25,6 +25,7 @@ from app.dashboard_rank_page import RankPage, rank_snapshot
 from app.bigquery_dashboard import (dashboard_client, month_date,
                                    normalize_search_text, personalization_factor_sql)
 from app.master_contracts import validate_split, _period_start, _period_end
+from app.contract_scope import source_accounts, matches_source
 from app.royalty_reports.contractual import allocation_rows, beneficiary_key, round_money, settle_amounts
 from app.royalty_reports.contract_snapshot import (published_catalog_frame, contract_catalog_rows,
                                                  freeze_contract_associations)
@@ -240,9 +241,13 @@ def compiled_rules(context: dict, beneficiary: str | None, *, restrict_tracks: b
                     start = _period_start(agreement["effective_from"])
                     end = _period_end(agreement["effective_until"]) if agreement.get("effective_until") else date.max
                     rate = sum(s["percent"] for s in shares if beneficiary_key(s["artist"]) == key)
-                    rules.append({"root": root, "start": start, "end": end, "percent": rate, "version": saved["version"]})
+                    pairs = source_accounts(agreement) or [{"source": None, "account": None}]
+                    for pair in pairs:
+                        rules.append({"root": root, "start": start, "end": end, "percent": rate,
+                                      "version": saved["version"], **pair})
                     all_rules[root].append({"from": start.isoformat(), "until": agreement.get("effective_until"),
-                        "end": end.isoformat(), "shares": shares, "version": saved["version"], "label": agreement.get("label") or "Contrato"})
+                        "end": end.isoformat(), "shares": shares, "version": saved["version"], "label": agreement.get("label") or "Contrato",
+                        **({"source_accounts": agreement["source_accounts"]} if agreement.get("source_accounts") else {})})
             except (ValueError, TypeError, KeyError, ZeroDivisionError):
                 reason = "Contrato inválido; requiere revisión"
                 rules = [r for r in rules if r["root"] != root]
@@ -300,7 +305,7 @@ def base_query(context: dict, policy: dict, beneficiary: str | None, *, measure:
               bigquery.ArrayQueryParameter("roots", "STRING", sorted(roots)),
               bigquery.ArrayQueryParameter("distribution_keys", "STRING", ["ISRC:" + root for root in sorted(juntada_roots(context))]),
               _struct_array("tracks", [("root", "STRING"), ("title", "STRING"), ("reason", "STRING")], tracks),
-              _struct_array("rules", [("root", "STRING"), ("start", "DATE"), ("end", "DATE"), ("percent", "FLOAT64"), ("version", "INT64")], rules),
+              _struct_array("rules", [("root", "STRING"), ("start", "DATE"), ("end", "DATE"), ("percent", "FLOAT64"), ("version", "INT64"), ("source", "STRING"), ("account", "STRING")], rules),
               _struct_array("bindings", [(k, "STRING") for k in ("source", "account", "sheet", "month", "kind", "code", "root")], bindings)]
     for name in DIMENSIONS:
         params.append(bigquery.ScalarQueryParameter("drill_" + name, "DATE" if name == "month" else "STRING",
@@ -345,6 +350,7 @@ def base_query(context: dict, policy: dict, beneficiary: str | None, *, measure:
        r.percent AS contract_percent,r.version AS contract_version
       FROM resolved n LEFT JOIN UNNEST(@tracks) t ON t.root=n.root
       LEFT JOIN UNNEST(@rules) r ON r.root=n.root AND n.statement_month BETWEEN r.start AND r.end
+       AND (r.source IS NULL OR (r.source=n.source AND r.account=n.account))
       WHERE {scope}
     ), filtered AS (
       SELECT * FROM scoped_base WHERE period_month IS NOT NULL
@@ -597,7 +603,8 @@ def format_distribution(rows: list[dict], rules: dict, *, juntada_presentation=F
             continue
         day = _period_start(row["statement_month"])
         agreement = next((rule for rule in rules.get(row["isrc"], [])
-                          if _period_start(rule["from"]) <= day <= date.fromisoformat(rule["end"])), None)
+                          if _period_start(rule["from"]) <= day <= date.fromisoformat(rule["end"])
+                          and matches_source(rule, row.get("source"), row.get("account"))), None)
         if agreement is None:
             raise ValueError("El reparto no conserva la versión contractual de la consulta.")
         covered += amount
@@ -642,8 +649,8 @@ def distribution(contracts: list[dict], policy: dict, scope: set[str] | None, *,
         start_month=start_month, end_month=end_month, drill=drill or {})
     # Intersect project membership with the caller's existing artist scope.
     # Recipient names never expand this selection to their other projects.
-    tail = """ SELECT isrc,FORMAT_DATE('%Y-%m',statement_month) AS statement_month,pending_reason,
-      SUM(base_amount_usd) AS amount_usd FROM scoped GROUP BY isrc,statement_month,pending_reason"""
+    tail = """ SELECT isrc,source,account,FORMAT_DATE('%Y-%m',statement_month) AS statement_month,pending_reason,
+      SUM(base_amount_usd) AS amount_usd FROM scoped GROUP BY isrc,source,account,statement_month,pending_reason"""
     try:
         rows = _job(base + _period_sql(period_mode) + tail, params)
     except GoogleAPICallError as exc:
@@ -653,7 +660,7 @@ def distribution(contracts: list[dict], policy: dict, scope: set[str] | None, *,
         selection = next(json.loads(row["payload"]) for row in discovery if row["section"] == "scan_scope")
         params.append(bigquery.ArrayQueryParameter("selected_months", "DATE", [date.fromisoformat(value) for value in selection.get("months") or []]))
         rows = _job(_bounded_dashboard_sql(base, selection, 10, result_sql=tail,
-            columns="period_month,identity_key,title,isrc,statement_month,pending_reason,base_amount_usd"), params)
+            columns="period_month,identity_key,title,isrc,source,account,statement_month,pending_reason,base_amount_usd"), params)
     return {**format_distribution(rows, rules, juntada_presentation=juntada_presentation), "registry_revision": context["revision"],
             "release_id": context["release"], "period_basis": period_basis}
 
@@ -732,10 +739,11 @@ def detail(contracts: list[dict], policy: dict, scope: set[str] | None, *, benef
                 pending[row["pending_reason"]] += row["amount_usd"]
                 continue
             day = _period_start(row["statement_month"])
-            agreement = next((r for r in rules.get(row["isrc"], []) if _period_start(r["from"]) <= day <= date.fromisoformat(r["end"])), None)
+            agreement = next((r for r in rules.get(row["isrc"], []) if _period_start(r["from"]) <= day <= date.fromisoformat(r["end"])
+                              and matches_source(r, row.get("source"), row.get("account"))), None)
             if agreement is None:
                 raise ValueError("El detalle no conserva la versión contractual de la consulta.")
-            key = (agreement["from"], agreement["end"], agreement["version"])
+            key = (agreement["from"], agreement["end"], agreement["version"], json.dumps(agreement.get("source_accounts"), sort_keys=True))
             segment = segments[key]
             segment["amount_usd"] += row["amount_usd"]
             segment["units"] += row["units"] or 0

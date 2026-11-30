@@ -201,9 +201,9 @@ WHERE (isrc IN UNNEST(@isrcs) OR EXISTS (
     if version >= 2:
         rows = select_associated_rankings(rows, request, snapshot)
     if getattr(request, 'distribution_contract_numbers', ()):
-        from app.royalty_reports.contract_filter import require_filter
+        from app.royalty_reports.contract_filter import require_filter, includes_income
         selected = require_filter(manifest.get('distribution_contract_filter'), request.distribution_contract_numbers, release)
-        rows = [row for row in rows if (row.get('_contract_isrc') or row.get('isrc')) in selected['isrcs']]
+        rows = [row for row in rows if includes_income(selected, row.get('_contract_isrc') or row.get('isrc'), row)]
     if not rows:
         raise ValueError("No hay ingresos para los artistas y el período seleccionados.")
     return rows

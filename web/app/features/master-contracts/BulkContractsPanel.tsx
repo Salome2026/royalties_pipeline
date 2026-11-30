@@ -5,11 +5,13 @@ import { ArrowLeft } from "lucide-react";
 import type { ContractDetail, ContractItem, Split } from "./MasterContractsModule";
 import { pendingAssociationCodes, type Association } from "./associationLogic";
 import { agreementAllocation, beneficiaryKey, contractErrors, repartition, type MasterAgreement } from "./contractLogic";
-import { applyContractModel, closingErrors, detailAgreements, matchingModelPeriods, modelErrors, participantDifference, participantSignature, type ContractModel } from "./bulkContractLogic";
+import { applyContractModel, applyArtistToDetail, closingErrors, detailAgreements, matchingModelPeriods, modelErrors, participantDifference, participantSignature, type ContractModel } from "./bulkContractLogic";
 import { MasterAgreementsEditor } from "./MasterAgreementsEditor";
 import { DistributionContractPicker } from "./DistributionContractPicker";
 import { PoolsAllocationEditor } from "./PoolsAllocationEditor";
 import { ArtistContractsPanel } from "./ArtistContractsPanel";
+import type { ArtistContractModel } from "./artistContractModelLogic";
+import { ArtistContractModelPicker } from "./ArtistContractModelPicker";
 import styles from "./MasterContractsModule.module.css";
 
 type Selection = { index: number; from: string; until: string; accepted: boolean; enabled: boolean };
@@ -37,7 +39,8 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
   const [loadErrors, setLoadErrors] = useState<string[]>([]);
   const [modelIsrc, setModelIsrc] = useState("");
   const [modelIndex, setModelIndex] = useState(0);
-  const [choice, setChoice] = useState<"define" | "existing" | null>(null);
+  const [choice, setChoice] = useState<"define" | "existing" | "artist" | null>(null);
+  const [artistModelNumber, setArtistModelNumber] = useState("");
   const [definedModel, setDefinedModel] = useState<ContractDetail | null>(null);
   const [closedModels, setClosedModels] = useState<ContractModel[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -78,9 +81,14 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
   const targets = details.filter((d) => selection[d.isrc]?.enabled && !d.closed);
   const signature = targets.length ? participantSignature(targets[0], selection[targets[0].isrc].index) : "";
   const mixedParticipants = targets.some((d) => participantSignature(d, selection[d.isrc].index) !== signature);
-  const model = choice === "define" ? definedModel : closedModels.find((d) => d.isrc === modelIsrc);
+  const artistModels = details[0]?.artist_contract_templates || [];
+  const artistModel = artistModels.find(model => model.number === Number(artistModelNumber));
+  const artistReference = artistModel && targets[0] ? { ...targets[0], split: { ...targets[0].split,
+    agreements: [artistModel.agreement] } } : null;
+  const mixedBlocked = mixedParticipants && choice !== "artist";
+  const model = choice === "artist" ? artistReference : choice === "define" ? definedModel : closedModels.find((d) => d.isrc === modelIsrc);
   const source = model ? detailAgreements(model)[modelIndex] : undefined;
-  const sourceErrors = model ? [...modelErrors(model, modelIndex, choice === "define"),
+  const sourceErrors = model ? [...modelErrors(model, modelIndex, choice !== "existing"),
     ...(choice === "existing" && !matchingModelPeriods(model, signature).includes(modelIndex) ? ["Elegí de nuevo un contrato compatible con los participantes seleccionados."] : [])] : [];
   const preview = model && source ? repartition(source, agreementAllocation(source, model.split)) : null;
   function update(isrc: string, patch: Partial<Selection>) {
@@ -115,19 +123,26 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
     finally { setBusy(false); }
   }
   async function prepare() {
-    if (!model || sourceErrors.length || mixedParticipants || busy) return;
+    if (!model || sourceErrors.length || mixedBlocked || busy) return;
     setBusy(true); setError(""); setReviews(null); setConfirmed(false);
     try {
       const targets = details.filter((d) => selection[d.isrc]?.enabled && !d.closed);
       if (!targets.length) throw new Error("Seleccioná al menos un tema para aplicar el contrato.");
       const rows = await mapLimited(targets, async (detail): Promise<Review> => {
         const s = selection[detail.isrc], diff = participantDifference(model, modelIndex, detail, s.index);
-        const split = applyContractModel(model, modelIndex, detail, s.index, s.from || null, s.until || null);
+        const split = choice === "artist" && artistModel ? applyArtistToDetail(artistModel, detail, s) :
+          applyContractModel(model, modelIndex, detail, s.index, s.from || null, s.until || null);
         const errors = contractErrors(split.agreements || [], split);
         if (source?.allocation_model === "pools" && !detail.pool_contracts_supported) errors.push("Volvé a abrir la ficha: falta confirmar la compatibilidad del servicio.");
         if (source?.distribution_recipients != null && !detail.distribution_recipients_supported) errors.push("El servicio todavía no admite los destinatarios de este modelo.");
-        if (diff.missing.length) errors.push(`Faltan participantes: ${diff.missing.join(", ")}. Revisá este tema individualmente.`);
-        if (diff.extra.length && !s.accepted) errors.push("Confirmá los participantes distintos antes de aplicar.");
+        if (choice !== "artist" && diff.missing.length) errors.push(`Faltan participantes: ${diff.missing.join(", ")}. Revisá este tema individualmente.`);
+        if (choice !== "artist" && diff.extra.length && !s.accepted) errors.push("Confirmá los participantes distintos antes de aplicar.");
+        if (choice === "artist" && artistModel) {
+          const known = JSON.parse(participantSignature(detail, s.index)) as string[];
+          if (!known.includes(beneficiaryKey(artistModel.artist_name))) errors.push("El artista del modelo no figura en este tema.");
+          if ((artistModel.catalog_from || artistModel.catalog_until) && !s.accepted)
+            errors.push("Confirmá que el lanzamiento corresponde al período de este contrato.");
+        }
         if (errors.length) return { detail, split, pending: null, reason: "", error: errors.join(" ") };
         try {
           const a = await request<{ items: Association[]; version: number }>(`${endpoint(detail.isrc)}/associations?include_income=false`);
@@ -147,9 +162,15 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
     if (!model || !reviews || !confirmed || saving.current || busy) return;
     saving.current = true; setBusy(true); setError(""); const done: Result[] = [];
     try {
-      const current = await request<ContractDetail>(`${endpoint(model.isrc)}?include_income=false`);
-      if (current.version !== model.version) throw new Error("El modelo cambió desde la revisión. Volvé a preparar la selección.");
-      if (choice === "existing" && (!current.closed || !matchingModelPeriods(current, signature).includes(modelIndex))) throw new Error("El modelo ya no es un contrato cerrado compatible. Volvé a elegirlo.");
+      if (choice === "artist" && artistModel) {
+        const current = await request<{ items: ArtistContractModel[] }>("/api/master-contract-templates");
+        if (!current.items.some(item => item.number === artistModel.number && item.version === artistModel.version))
+          throw new Error("El contrato de artista cambió. Volvé a preparar la selección.");
+      } else {
+        const current = await request<ContractDetail>(`${endpoint(model.isrc)}?include_income=false`);
+        if (current.version !== model.version) throw new Error("El modelo cambió desde la revisión. Volvé a preparar la selección.");
+        if (choice === "existing" && (!current.closed || !matchingModelPeriods(current, signature).includes(modelIndex))) throw new Error("El modelo ya no es un contrato cerrado compatible. Volvé a elegirlo.");
+      }
       for (const row of reviews) {
         setProgress(`${done.length + 1} de ${reviews.length}: ${row.detail.title}`);
         if (row.error) { done.push({ isrc: row.detail.isrc, title: row.detail.title, state: "error", message: row.error }); continue; }
@@ -191,8 +212,16 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
       <div className={styles.bulkToolbar}>
         <button className={styles.primaryButton} disabled={busy || !targets.length || mixedParticipants} onClick={defineContract}>Definir contrato</button>
         <button className={styles.secondaryButton} disabled={busy || !targets.length || mixedParticipants} onClick={() => void findModels()}>Usar uno existente</button>
+        {!!artistModels.length && <button className={styles.secondaryButton} disabled={busy || !targets.length} onClick={() => {
+          setChoice("artist"); setModelIndex(0); setReviews(null); setConfirmed(false);
+        }}>Aplicar contrato de artista</button>}
       </div>
-      {mixedParticipants && <p className={styles.warning} role="alert">La selección mezcla participantes distintos. Ajustá el grupo antes de definir o elegir un contrato.</p>}
+      {mixedBlocked && <p className={styles.warning} role="alert">La selección mezcla participantes distintos. Ajustá el grupo para copiar una ficha completa, o aplicá un contrato de artista conservando los invitados.</p>}
+      {choice === "artist" && <div className={styles.band}><label>Contrato de artista<select value={artistModelNumber} disabled={busy} onChange={event => {
+        setArtistModelNumber(event.target.value); setReviews(null); setConfirmed(false);
+      }}><option value="">Elegir contrato</option>{artistModels.map(item => <option key={item.number} value={item.number}>{item.number} · {item.artist_name} · {item.sublabel}</option>)}</select></label>
+        <p className={styles.fieldHint}>Los invitados de cada tema se conservan. Sus participaciones quedan pendientes de confirmar. Cada tema conserva sus vigencias, notas y asociaciones.</p>
+      </div>}
       {choice === "existing" && !busy && modelsLoaded && !closedModels.length && <p className={styles.warning}>No hay contratos cerrados con exactamente los mismos participantes. Podés elegir «Definir contrato».</p>}
       {choice === "existing" && closedModels.length > 0 && <div className={styles.agreementFields}>
         <label>Contrato cerrado compatible<select value={modelIsrc} disabled={busy} onChange={(e) => { const next = closedModels.find((d) => d.isrc === e.target.value)!; setModelIsrc(next.isrc); setModelIndex(matchingModelPeriods(next, signature)[0]); setReviews(null); setConfirmed(false); }}>{closedModels.map((d) => <option key={d.isrc} value={d.isrc}>{d.title} · {d.isrc}</option>)}</select></label>
@@ -205,6 +234,8 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
           artistOptions={definedModel.artist_suggestions.artists} firstStatementDate={definedModel.first_statement_date}
           openId={editorOpen} onOpenChange={setEditorOpen} onChange={(agreements) => editModel(agreements[0])} />
         {editorOpen && <>
+          <ArtistContractModelPicker agreement={source} allocation={agreementAllocation(source, definedModel.split)}
+            models={definedModel.artist_contract_templates || []} catalogArtists={definedModel.artist_suggestions.artists} canEdit={!busy} onChange={editModel} />
           {source?.commercialization === "distribution" && <DistributionContractPicker key={source.id}
             agreement={source} allocation={agreementAllocation(source, definedModel.split)} contracts={definedModel.distribution_contracts || []}
             canEdit={!busy} onChange={editModel} />}
@@ -223,11 +254,13 @@ export function BulkContractsPanel({ items, canApprove, onBack, onOpen }: {
             <td><select aria-label={`Contrato de ${d.title}`} disabled={busy} value={s.index} onChange={(e) => { const index = Number(e.target.value), a = detailAgreements(d)[index]; update(d.isrc, { index, from: a.effective_from || "", until: a.effective_until || "", accepted: false }); }}>{detailAgreements(d).map((a, i) => <option key={a.id} value={i}>{a.label || `Contrato ${i + 1}`}</option>)}</select>{detailAgreements(d).length > 1 && <small>Los otros períodos se conservan.</small>}</td>
             <td><input aria-label={`Vigente desde ${d.title}`} type="date" value={s.from.length === 7 ? `${s.from}-01` : s.from} disabled={busy} onChange={(e) => update(d.isrc, { from: e.target.value })} /></td>
             <td><input aria-label={`Vigente hasta ${d.title}`} type="date" value={s.until.length === 7 ? `${s.until}-${new Date(Number(s.until.slice(0, 4)), Number(s.until.slice(5, 7)), 0).getDate()}` : s.until} disabled={busy} onChange={(e) => update(d.isrc, { until: e.target.value })} /></td>
-            <td>{diff.missing.length > 0 && <small className={styles.warning}>Faltan en el modelo: {diff.missing.join(", ")}. Revisar individualmente.</small>}{diff.extra.length > 0 && <label><input type="checkbox" checked={s.accepted} disabled={busy} onChange={(e) => update(d.isrc, { accepted: e.target.checked })} />Confirmo agregar: {diff.extra.join(", ")}</label>}{review && <small>{review.error || review.reason || "Listo para guardar y cerrar"}</small>}</td>
+            <td>{choice !== "artist" && diff.missing.length > 0 && <small className={styles.warning}>Faltan en el modelo: {diff.missing.join(", ")}. Revisar individualmente.</small>}{choice !== "artist" && diff.extra.length > 0 && <label><input type="checkbox" checked={s.accepted} disabled={busy} onChange={(e) => update(d.isrc, { accepted: e.target.checked })} />Confirmo agregar: {diff.extra.join(", ")}</label>}
+              {choice === "artist" && (artistModel?.catalog_from || artistModel?.catalog_until) && <label><input type="checkbox" checked={s.accepted} disabled={busy} onChange={e => update(d.isrc, { accepted: e.target.checked })} />Confirmo lanzamiento entre {artistModel.catalog_from || "el inicio"} y {artistModel.catalog_until || "la actualidad"}.</label>}
+              {review && <small>{review.error || review.reason || "Listo para guardar y cerrar"}</small>}</td>
           </tr>;
         })}
       </tbody></table></div>
-      <div className={styles.bulkToolbar}><button className={styles.secondaryButton} disabled={busy || !model || !!sourceErrors.length || mixedParticipants} onClick={() => void prepare()}>Revisar aplicación a los seleccionados</button>
+      <div className={styles.bulkToolbar}><button className={styles.secondaryButton} disabled={busy || !model || !!sourceErrors.length || mixedBlocked} onClick={() => void prepare()}>Revisar aplicación a los seleccionados</button>
         {reviews && <><label><input type="checkbox" checked={confirmed} disabled={busy} onChange={(e) => setConfirmed(e.target.checked)} />Confirmo el reparto y las vigencias de los temas seleccionados.</label>
           <button className={styles.secondaryButton} disabled={busy || !confirmed || reviews.every((r) => !!r.error)} onClick={() => void apply(false)}>Guardar abiertos</button>
           {canApprove && <button className={styles.primaryButton} disabled={busy || !confirmed || reviews.every((r) => !!r.error)} onClick={() => void apply(true)}>Guardar y cerrar los completos</button>}</>}

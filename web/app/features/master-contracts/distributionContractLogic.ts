@@ -1,6 +1,8 @@
-import { distributionRecipientErrors, poolAgreement, type Allocation, type MasterAgreement, type ContractBeneficiary } from "./contractLogic";
+import { distributionRecipientErrors, poolAgreement, type Allocation, type MasterAgreement, type ContractBeneficiary, type SourceAccount } from "./contractLogic";
 
-export type DistributionContract = {
+export type ContractConditions = { source_accounts?: SourceAccount[] | null; catalog_from?: string | null; catalog_until?: string | null };
+
+export type DistributionContract = ContractConditions & {
   number: number;
   label: string;
   sublabel: string;
@@ -25,6 +27,8 @@ export function applyDistributionContract(agreement: MasterAgreement, allocation
     distribution_recipients: contract.distribution_recipients == null ? undefined : structuredClone(contract.distribution_recipients),
     distribution_contract_number: contract.number,
     distribution_contract_version: contract.version,
+    contract_number: undefined, contract_version: undefined,
+    source_accounts: structuredClone(contract.source_accounts),
   };
 }
 

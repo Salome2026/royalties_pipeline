@@ -4,12 +4,33 @@ from __future__ import annotations
 import json
 import math
 import re
+from copy import deepcopy
+from datetime import date
 from datetime import datetime, timezone
 from typing import Any
 
 from app.master_contracts import artist_key, distribution_recipient_rows
 from app.operational_db import db_sql, is_postgres_connection
 from app.royalty_scope import is_wml
+from app.contract_scope import source_accounts, contract_number, contract_version, scopes_overlap
+
+
+def validate_conditions(contract: dict) -> dict:
+    result = {}
+    pairs = source_accounts(contract)
+    if pairs is not None:
+        result["source_accounts"] = pairs
+    for field in ("catalog_from", "catalog_until"):
+        value = contract.get(field)
+        if value:
+            try:
+                date.fromisoformat(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Las condiciones del catálogo deben ser fechas válidas.") from exc
+            result[field] = value
+    if result.get("catalog_from") and result.get("catalog_until") and result["catalog_from"] > result["catalog_until"]:
+        raise ValueError("El período de lanzamiento del catálogo está invertido.")
+    return result
 
 
 def require_distribution_scope(conn: Any) -> None:
@@ -42,7 +63,7 @@ def validate_terms(contract: dict) -> dict:
         raise ValueError("Las notas no pueden superar 3000 caracteres.")
     return {"label": label, "sublabel": sublabel, "master_pool_percent": float(pool),
             "company_name": agreement["company_name"], "distribution_recipients": agreement["distribution_recipients"],
-            "notes": notes}
+            "notes": notes, **validate_conditions(contract)}
 
 
 def _record(row) -> dict:
@@ -51,17 +72,67 @@ def _record(row) -> dict:
 
 
 def list_distribution_contracts(conn: Any) -> list[dict]:
+    return [row for row in list_contract_templates(conn) if row.get("template_type", "distribution") == "distribution"]
+
+
+def list_contract_templates(conn: Any) -> list[dict]:
     require_distribution_scope(conn)
     return [_record(row) for row in conn.execute("SELECT * FROM master_distribution_contracts ORDER BY number").fetchall()]
 
 
 def save_distribution_contract(conn: Any, contract: dict, *, number: int | None, expected_version: int, actor: str) -> dict:
+    return _save_template(conn, validate_terms(contract), number=number, expected_version=expected_version, actor=actor)
+
+
+def save_artist_template(conn: Any, contract: dict, *, number: int | None, expected_version: int, actor: str) -> dict:
+    from app.master_contracts import validate_split
+
     require_distribution_scope(conn)
-    terms = validate_terms(contract)
+    artist = re.sub(r"\s+", " ", str(contract.get("artist_name") or "")).strip()
+    name = re.sub(r"\s+", " ", str(contract.get("name") or "")).strip()
+    if not artist or not name or max(len(artist), len(name)) > 200:
+        raise ValueError("Completá el artista y el nombre del contrato; admiten hasta 200 caracteres.")
+    agreement = deepcopy(contract.get("agreement") or {})
+    if agreement.get("commercialization") != "master" or agreement.get("allocation_model") != "pools":
+        raise ValueError("El modelo del artista debe usar Master y bolsas.")
+    for field in ("contract_number", "contract_version", "distribution_contract_number", "distribution_contract_version"):
+        agreement.pop(field, None)
+    conditions = validate_conditions(contract)
+    agreement["source_accounts"] = conditions.get("source_accounts")
+    # Models contain terms; economic dates remain on each song's agreement.
+    agreement.update(effective_from=None, effective_until=None)
+    allocation = agreement.get("allocation") or {}
+    if artist_key(allocation.get("principal") or "") != artist_key(artist):
+        raise ValueError("El principal del modelo debe ser el artista del contrato.")
+    validation = deepcopy(agreement)
+    validation["effective_from"] = validation.get("effective_from") or "2000-01-01"
+    validate_split({"principal": artist, "agreement_confirmed": True, "agreements": [validation]}, True, False)
+    terms = {"template_type": "artist", "label": artist, "sublabel": name, "artist_name": artist,
+             "agreement": agreement, "is_default": bool(contract.get("is_default")),
+             "notes": str(contract.get("notes") or "").strip(), **conditions}
+    if len(terms["notes"]) > 3000:
+        raise ValueError("Las notas no pueden superar 3000 caracteres.")
+    return _save_template(conn, terms, number=number, expected_version=expected_version, actor=actor)
+
+
+def _save_template(conn: Any, terms: dict, *, number: int | None, expected_version: int, actor: str) -> dict:
+    require_distribution_scope(conn)
     if number is None and expected_version != 0:
         raise ValueError("Un contrato nuevo debe comenzar en versión cero.")
     # Serialize number allocation, label uniqueness, and edits in one transaction.
     conn.execute("SELECT singleton FROM master_distribution_contract_counter WHERE singleton = 1 FOR UPDATE").fetchone()
+    if terms.get("template_type") == "artist" and terms.get("is_default"):
+        for existing in list_contract_templates(conn):
+            if (existing["number"] != number and existing.get("template_type") == "artist"
+                    and existing.get("is_default") and artist_key(existing["artist_name"]) == artist_key(terms["artist_name"])
+                    and scopes_overlap(existing, terms)
+                    and (existing.get("catalog_from") or "0001-01-01") <= (terms.get("catalog_until") or "9999-12-31")
+                    and (terms.get("catalog_from") or "0001-01-01") <= (existing.get("catalog_until") or "9999-12-31")):
+                raise ValueError(f"Ya hay un contrato habitual para ese artista y alcance: {existing['number']}.")
+    if number is not None:
+        current = next((row for row in list_contract_templates(conn) if row["number"] == number), None)
+        if current and current.get("template_type", "distribution") != terms.get("template_type", "distribution"):
+            raise ValueError("El tipo de un contrato numerado es permanente. Creá otro contrato para ese modelo.")
     duplicate = conn.execute(db_sql(conn, """SELECT number FROM master_distribution_contracts
         WHERE label_key = ? AND sublabel_key = ? AND number <> ?"""),
         (artist_key(terms["label"]), artist_key(terms["sublabel"]), number or 0)).fetchone()
@@ -94,13 +165,25 @@ def save_distribution_contract(conn: Any, contract: dict, *, number: int | None,
 
 def validate_distribution_references(conn: Any, split: dict) -> None:
     for agreement in split.get("agreements") or []:
-        number, version = agreement.get("distribution_contract_number"), agreement.get("distribution_contract_version")
+        for number_key, version_key in (("contract_number", "contract_version"), ("distribution_contract_number", "distribution_contract_version")):
+            if (agreement.get(number_key) is None) != (agreement.get(version_key) is None):
+                raise ValueError("La referencia al contrato aplicado debe tener número y versión completos.")
+        number, version = contract_number(agreement), contract_version(agreement)
         if number is None and version is None:
             continue
         require_distribution_scope(conn)
-        if number is None or version is None or agreement.get("commercialization") != "distribution":
+        if number is None or version is None:
             raise ValueError("La referencia al contrato de distribución debe tener número, versión y comercialización Distribución.")
-        row = conn.execute(db_sql(conn, "SELECT number FROM master_distribution_contract_history WHERE number = ? AND version = ?"),
+        row = conn.execute(db_sql(conn, "SELECT number, payload_json FROM master_distribution_contract_history WHERE number = ? AND version = ?"),
                            (number, version)).fetchone()
         if row is None:
-            raise ValueError("El contrato de distribución o su versión no existe. Volvé a seleccionarlo.")
+            raise ValueError("El contrato aplicado o su versión no existe. Volvé a seleccionarlo.")
+        template = json.loads(row["payload_json"])
+        kind = template.get("template_type", "distribution")
+        expected = "master" if kind == "artist" else "distribution"
+        if agreement.get("commercialization") != expected:
+            raise ValueError("El tipo del acuerdo debe coincidir con el contrato aplicado.")
+        if agreement.get("distribution_contract_number") and (kind != "distribution" or
+                agreement.get("contract_number") not in (None, agreement["distribution_contract_number"]) or
+                agreement.get("contract_version") not in (None, agreement.get("distribution_contract_version"))):
+            raise ValueError("Las referencias al contrato aplicado son inconsistentes.")

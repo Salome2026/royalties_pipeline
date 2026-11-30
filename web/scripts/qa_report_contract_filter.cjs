@@ -20,6 +20,7 @@ const output = process.argv[3];
         { number: 10010, label: 'El Caserio', sublabel: 'Los Anormales' },
         { number: 10011, label: 'El Caserio', sublabel: 'Activos' },
         { number: 10012, label: 'El Caserio', sublabel: 'Contrato Terminado' },
+        { number: 10016, label: 'Gusty DJ', sublabel: 'Master y participaciones', template_type: 'artist' },
       ] };
       else if (path === '/api/report-detail-count') { counts.push(request.postDataJSON()); body = { rows: 2, excel_max_data_rows: 1048575, exceeds_excel_limit: false }; }
       else if (path === '/api/report' && request.method() === 'POST') {
@@ -34,12 +35,16 @@ const output = process.argv[3];
     await numbers.waitFor();
     await page.getByRole('button', { name: 'Buscar contratos', exact: true }).click();
     await page.getByLabel('Buscar por número, sello o subsello', { exact: true }).fill('caserio');
-    await page.getByRole('button', { name: '10011 El Caserio / Activos', exact: true }).click();
-    await page.getByRole('button', { name: '10012 El Caserio / Contrato Terminado', exact: true }).click();
+    await page.getByRole('button', { name: '10011 · Distribución El Caserio / Activos', exact: true }).click();
+    await page.getByRole('button', { name: '10012 · Distribución El Caserio / Contrato Terminado', exact: true }).click();
     assert.equal(await numbers.inputValue(), '10011, 10012');
     await page.getByRole('button', { name: 'Quitar contrato 10011', exact: true }).click();
     assert.equal(await numbers.inputValue(), '10012');
-    await page.getByRole('button', { name: '10011 El Caserio / Activos', exact: true }).click();
+    await page.getByRole('button', { name: '10011 · Distribución El Caserio / Activos', exact: true }).click();
+    await page.getByLabel('Buscar por número, sello o subsello', { exact: true }).fill('gusty');
+    await page.getByRole('button', { name: '10016 · Artista Gusty DJ / Master y participaciones', exact: true }).click();
+    assert.equal(await numbers.inputValue(), '10012, 10011, 10016');
+    await page.getByRole('button', { name: 'Quitar contrato 10016', exact: true }).click();
     await page.screenshot({ path: output + '/contracts-desktop.png', fullPage: true });
     await page.getByRole('button', { name: 'Generar Excel', exact: true }).click();
     await page.waitForFunction(() => document.body.innerText.includes('Fixture terminada'));

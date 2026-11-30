@@ -378,6 +378,9 @@ class MasterContractAllocation(BaseModel):
 
 
 class MasterAgreement(BaseModel):
+    contract_number: int | None = Field(default=None, ge=10010)
+    contract_version: int | None = Field(default=None, ge=1)
+    source_accounts: list[dict[str, str]] | None = Field(default=None, min_length=1, max_length=200)
     distribution_contract_number: int | None = Field(default=None, ge=10010)
     distribution_contract_version: int | None = Field(default=None, ge=1)
     id: str = Field(..., min_length=1, max_length=100)
@@ -444,12 +447,28 @@ class MasterArtistContractSaveRequest(BaseModel):
 
 
 class MasterDistributionContractSaveRequest(BaseModel):
+    source_accounts: list[dict[str, str]] | None = Field(default=None, min_length=1, max_length=200)
+    catalog_from: str | None = None
+    catalog_until: str | None = None
     number: int | None = Field(default=None, ge=10010)
     label: str = Field(..., min_length=1, max_length=200)
     sublabel: str = Field(default="", max_length=200)
     master_pool_percent: float = Field(..., ge=0, le=100, allow_inf_nan=False)
     company_name: str = Field(default="Indyana", max_length=200)
     distribution_recipients: list[MasterAgreementOwner] | None = Field(default=None, min_length=1, max_length=12)
+    notes: str = Field(default="", max_length=3000)
+    expected_version: int = Field(default=0, ge=0)
+
+
+class MasterArtistTemplateSaveRequest(BaseModel):
+    number: int | None = Field(default=None, ge=10010)
+    artist_name: str = Field(..., min_length=1, max_length=200)
+    name: str = Field(..., min_length=1, max_length=200)
+    agreement: MasterAgreement
+    source_accounts: list[dict[str, str]] | None = Field(default=None, min_length=1, max_length=200)
+    catalog_from: str | None = None
+    catalog_until: str | None = None
+    is_default: bool = False
     notes: str = Field(default="", max_length=3000)
     expected_version: int = Field(default=0, ge=0)
 
@@ -7649,13 +7668,13 @@ def royalty_report_detail_count(
 
 
 def capture_distribution_filter(numbers, manifest, snapshot=None):
-    from app.distribution_contracts import list_distribution_contracts
+    from app.distribution_contracts import list_contract_templates
     from app.royalty_reports.contract_snapshot import published_catalog_frame, stored_contracts
     from app.royalty_reports.excel_contracts import freeze_snapshot
     from app.royalty_reports.contract_filter import freeze_filter
     with operational_connect() as conn:
         conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
-        templates = list_distribution_contracts(conn)
+        templates = list_contract_templates(conn)
         contracts = stored_contracts(conn)
     missing = set(numbers) - {item['number'] for item in templates}
     if missing:
@@ -7713,13 +7732,14 @@ def contract_filtered_detail_count(params):
 def royalty_distribution_contract_options(x_vpo_api_key: str | None = Header(default=None),
                                           x_vpo_username: str | None = Header(default=None)):
     require_api_key(x_vpo_api_key)
-    from app.distribution_contracts import list_distribution_contracts
+    from app.distribution_contracts import list_contract_templates
     username = clean_username(x_vpo_username or '')
     with operational_connect() as conn:
         require_contract_report_permission(conn, username)
         backend = royalty_report_intake_backend(username)
-        items = backend.distribution_options("regular") if backend is not None else list_distribution_contracts(conn)
-    return {'items': [{'number': row['number'], 'label': row['label'], 'sublabel': row['sublabel']} for row in items]}
+        items = backend.distribution_options("regular") if backend is not None else list_contract_templates(conn)
+    return {'items': [{'number': row['number'], 'label': row['label'], 'sublabel': row['sublabel'],
+                       'template_type': row.get('template_type', 'distribution')} for row in items]}
 
 
 @app.get("/reports/royalty/contract-options")
@@ -9032,6 +9052,41 @@ def get_master_contract_artists(
     return {"items": items, "total": len(items), "reports_effective": not is_wml()}
 
 
+@app.get("/master-contract-templates")
+def get_master_contract_templates(
+    x_vpo_api_key: str | None = Header(default=None),
+    x_vpo_username: str | None = Header(default=None),
+):
+    require_api_key(x_vpo_api_key)
+    from app.distribution_contracts import list_contract_templates
+    with operational_connect() as conn:
+        require_master_contract_user(conn, x_vpo_username, "access")
+        try:
+            items = list_contract_templates(conn)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    pairs = [{"source": entry["source"], "account": entry["account"]}
+             for entry in load_distributor_policy_document().get("entries", [])]
+    return {"items": items, "source_accounts": pairs, "total": len(items)}
+
+
+@app.put("/master-contract-artist-models")
+def put_master_contract_artist_model(
+    request: MasterArtistTemplateSaveRequest,
+    x_vpo_api_key: str | None = Header(default=None),
+    x_vpo_username: str | None = Header(default=None),
+):
+    require_api_key(x_vpo_api_key)
+    from app.distribution_contracts import save_artist_template
+    with operational_connect() as conn:
+        actor = require_master_contract_user(conn, x_vpo_username, "edit")
+        try:
+            return save_artist_template(conn, request.model_dump(), number=request.number,
+                                        expected_version=request.expected_version, actor=actor)
+        except ValueError as exc:
+            raise HTTPException(409 if "cambió" in str(exc) or "ya pertenecen" in str(exc) else 400, str(exc)) from exc
+
+
 @app.put("/master-contract-artists")
 def put_master_contract_artist(
     request: MasterArtistContractSaveRequest,
@@ -9386,8 +9441,9 @@ def get_master_contract(
         require_master_contract_user(conn, x_vpo_username, "access")
         saved = read_split(conn, clean)
         contracts = active_artist_contracts(conn)
-        from app.distribution_contracts import list_distribution_contracts
-        distribution_contracts = list_distribution_contracts(conn) if not is_wml() and is_postgres_connection(conn) else []
+        from app.distribution_contracts import list_contract_templates
+        contract_templates = list_contract_templates(conn) if not is_wml() and is_postgres_connection(conn) else []
+        distribution_contracts = [row for row in contract_templates if row.get("template_type", "distribution") == "distribution"]
         choices = read_contract_association_choices(conn)
         review = read_association_review_states(conn).get(clean, {})
         from app.master_contract_participants import read_participant_history
@@ -9418,6 +9474,11 @@ def get_master_contract(
         suggestions["artists"] if catalog_row.get("catalog_artists") is not None or not suggestions.get("principal_uncertain") else [],
         contracts, first_statement_date, principal_uncertain=bool(suggestions.get("principal_uncertain")),
     )
+    artist_model_proposal = None
+    if not saved and not is_wml() and not suggestions.get("principal_uncertain"):
+        from app.artist_contract_models import propose_artist_model
+        proposed, artist_model_proposal = propose_artist_model(proposed, contract_templates, suggestions["artists"],
+            release_date=catalog_row.get("external_release_date"))
     participant_proposal = None
     if is_wml() and not saved:
         for agreement in proposed.get('agreements') or []:
@@ -9432,6 +9493,8 @@ def get_master_contract(
         "artists_informed": catalog_row.get("artist_statement"),
         "artist_suggestions": suggestions,
         "artist_contracts": list(contracts.values()),
+        "artist_contract_templates": [row for row in contract_templates if row.get("template_type") == "artist"],
+        "artist_model_proposal": artist_model_proposal,
         "distribution_contracts": distribution_contracts,
         "first_sale_date": first_sale_date,
         "first_sale_precision": first_sale_precision,

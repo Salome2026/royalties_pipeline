@@ -2,7 +2,7 @@
 
 import polars as pl
 
-from app.distribution_contracts import list_distribution_contracts
+from app.distribution_contracts import list_contract_templates
 from app.operational_db import operational_connect
 from app.royalty_reports.contract_filter import freeze_filter
 from app.royalty_reports.contract_snapshot import (
@@ -15,7 +15,7 @@ from .publication import PublicationError, read_json
 
 def distribution_options():
     with operational_connect() as conn:
-        return list_distribution_contracts(conn)
+        return list_contract_templates(conn)
 
 
 def artist_options(paths):
@@ -35,7 +35,7 @@ def capture_contracts(manifest, params, release, paths):
     with operational_connect() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         contracts = stored_contracts(conn)
-        templates = list_distribution_contracts(conn) if numbers else []
+        templates = list_contract_templates(conn) if numbers else []
 
     catalog = pl.read_parquet(paths["marts/catalog_master.parquet"])
     metadata = pl.read_parquet(paths["marts/catalog_release_metadata.parquet"])

@@ -1,10 +1,11 @@
-"""Pinned, exact distribution-contract membership for every income report table."""
+"""Pinned numbered-contract membership for every income report table."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 import json
 
 import polars as pl
+from app.contract_scope import contract_number, matches_source
 
 CURRENT = ContextVar('royalty_contract_filter', default=None)
 
@@ -23,25 +24,63 @@ def freeze_filter(numbers, templates, snapshot):
     missing = set(numbers) - known.keys()
     if missing:
         raise ValueError('No existen los contratos: ' + ', '.join(map(str, sorted(missing))))
-    selected = sorted({row['isrc'] for row in snapshot['contracts']
-        if any(a.get('distribution_contract_number') in numbers
-               for a in row['split'].get('agreements') or [])})
+    agreements = [{"isrc": row["isrc"], **a} for row in snapshot["contracts"]
+                  for a in row["split"].get("agreements") or [] if contract_number(a) in numbers]
+    selected = sorted({row["isrc"] for row in agreements})
     if not selected:
         raise ValueError('Los contratos seleccionados no tienen temas vinculados.')
-    return {'schema_version': 1, 'release_id': snapshot['release_id'],
+    scoped = any(a.get("source_accounts") or a.get("contract_number") for a in agreements)
+    return {'schema_version': 2 if scoped else 1, 'release_id': snapshot['release_id'],
             'numbers': numbers, 'isrcs': selected,
             'templates': deepcopy([known[n] for n in numbers]),
-            'associations': deepcopy(snapshot['associations'])}
+            'associations': deepcopy(snapshot['associations']),
+            **({"agreements": deepcopy(agreements), "as_of": snapshot["as_of"]} if scoped else {})}
 
 
 def require_filter(snapshot, numbers, release):
-    if (not snapshot or snapshot.get('schema_version') != 1
+    if (not snapshot or snapshot.get('schema_version') not in {1, 2}
             or snapshot.get('numbers') != normalize_numbers(numbers)
             or snapshot.get('release_id') != release or not snapshot.get('isrcs')
             or any(not isinstance((snapshot.get('associations') or {}).get(k), dict)
                    for k in ('included', 'excluded'))):
         raise ValueError('Falta la selección de contratos de la versión publicada del reporte.')
+    if snapshot.get('schema_version') == 2:
+        from app.contract_scope import source_accounts
+        from app.master_contracts import _period_start, _period_end
+        agreements = snapshot.get('agreements')
+        if not isinstance(agreements, list) or not agreements:
+            raise ValueError('Faltan los acuerdos de la selección de contratos.')
+        for agreement in agreements:
+            if (not isinstance(agreement, dict) or agreement.get('isrc') not in snapshot['isrcs']
+                    or contract_number(agreement) not in snapshot['numbers']):
+                raise ValueError('La selección de acuerdos está incompleta.')
+            source_accounts(agreement)
+            if agreement.get('effective_from'):
+                _period_start(agreement['effective_from'])
+            if agreement.get('effective_until'):
+                _period_end(agreement['effective_until'])
     return snapshot
+
+
+def includes_income(snapshot, root, row):
+    if snapshot.get("schema_version") == 1:
+        return root in snapshot["isrcs"]
+    from app.master_contracts import _period_start, _period_end
+    month = row.get('statement_month') or row.get('statement_period')
+    for agreement in snapshot['agreements']:
+        if agreement['isrc'] != root or not matches_source(agreement, row.get('source'), row.get('account')):
+            continue
+        # Selection retains incomplete/open agreements. Only allocation requires a complete contract.
+        if agreement.get('effective_from') or agreement.get('effective_until'):
+            if not month:
+                continue
+            day = _period_start(str(month))
+            if agreement.get('effective_from') and day < _period_start(agreement['effective_from']):
+                continue
+            if agreement.get('effective_until') and day > _period_end(agreement['effective_until']):
+                continue
+        return True
+    return False
 
 
 @contextmanager
@@ -99,4 +138,26 @@ def filter_income(frame):
     if 'catalog_number' in columns:
         associated &= ~((pl.col('source') == 'ada') & (pl.col('catalog_number').fill_null('') != ''))
     primary = pl.col('catalog_key').is_in(['ISRC:' + code for code in selected])
+    if snapshot.get("schema_version") == 2:
+        from app.master_contracts import _period_start, _period_end
+        root = pl.when(native).then(pl.col("catalog_key").str.strip_prefix("ISRC:")).otherwise(candidates.list.first())
+        month = pl.col("statement_period").cast(pl.String).str.slice(0, 7) + pl.lit("-01")
+        day = month.str.to_date(strict=False)
+        matching = pl.lit(False)
+        for agreement in snapshot["agreements"]:
+            condition = root == agreement["isrc"]
+            from app.contract_scope import source_accounts
+            pairs = source_accounts(agreement)
+            if pairs:
+                scope = pl.lit(False)
+                for pair in pairs:
+                    scope |= (pl.col("source") == pair["source"]) & (pl.col("account") == pair["account"])
+                condition &= scope
+            if agreement.get("effective_from"):
+                condition &= day >= pl.lit(_period_start(agreement["effective_from"]))
+            if agreement.get("effective_until"):
+                condition &= day <= pl.lit(_period_end(agreement["effective_until"]))
+            matching |= condition
+        primary &= matching
+        associated &= matching
     return frame.filter(pl.when(native).then(primary).otherwise(associated).fill_null(False)).drop(temporary)

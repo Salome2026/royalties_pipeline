@@ -27,6 +27,9 @@ export type Allocation = {
 };
 
 export type MasterAgreement = {
+  contract_number?: number | null;
+  contract_version?: number | null;
+  source_accounts?: SourceAccount[] | null;
   distribution_contract_number?: number | null;
   distribution_contract_version?: number | null;
   id: string;
@@ -44,7 +47,18 @@ export type MasterAgreement = {
   allocation?: Allocation | null;
 };
 
-export type StatementIncome = { statement_month: string; amount_usd: number };
+export type SourceAccount = { source: string; account: string };
+export type StatementIncome = { statement_month: string; amount_usd: number; source?: string; account?: string };
+
+export function incomeMatchesAgreement(agreement: MasterAgreement, income: StatementIncome): boolean {
+  const pairs = agreement.source_accounts;
+  return !pairs || pairs.some(pair => pair.source === income.source && pair.account === income.account);
+}
+
+export function agreementScopesOverlap(left: MasterAgreement, right: MasterAgreement): boolean {
+  return !left.source_accounts || !right.source_accounts || left.source_accounts.some(pair =>
+    right.source_accounts!.some(other => pair.source === other.source && pair.account === other.account));
+}
 export const tolerance = 0.0001;
 
 export function agreementAllocation(agreement: MasterAgreement | undefined, fallback: Allocation): Allocation {
@@ -163,7 +177,7 @@ export function nextAgreementStart(agreements: MasterAgreement[]): string | null
 
 export function contractErrors(agreements: MasterAgreement[], fallback: Allocation): string[] {
   const errors: string[] = [];
-  const intervals: Array<{ start: string; end: string; label: string }> = [];
+  const intervals: Array<{ start: string; end: string; label: string; agreement: MasterAgreement }> = [];
   for (const agreement of agreements) {
     const label = agreement.label || "Contrato";
     errors.push(...distributionRecipientErrors(agreement).map(error => `${label}: ${error}`));
@@ -171,7 +185,11 @@ export function contractErrors(agreements: MasterAgreement[], fallback: Allocati
     const end = periodBoundary(agreement.effective_until, true);
     if ((agreement.effective_from && !start) || (agreement.effective_until && !end)) errors.push(`${label}: fecha inválida.`);
     if (start && end && start > end) errors.push(`${label}: Hasta es anterior a Desde.`);
-    if (start) intervals.push({ start, end: end || "9999-12-31", label });
+    if (start) intervals.push({ start, end: end || "9999-12-31", label, agreement });
+    if (agreement.source_accounts && (!agreement.source_accounts.length || agreement.source_accounts.length > 200
+      || agreement.source_accounts.some(pair => !/^[a-z0-9_-]{1,100}$/.test(pair.source) || !/^[a-z0-9_-]{1,100}$/.test(pair.account))
+      || new Set(agreement.source_accounts.map(pair => `${pair.source}/${pair.account}`)).size !== agreement.source_accounts.length))
+      errors.push(`${label}: completá la distribuidora y la cuenta del alcance.`);
     const allocation = agreementAllocation(agreement, fallback);
     const values = [allocation.principal_percent, ...allocation.participants.flatMap((item) => [item.percent, item.internal_contract_indyana_percent]),
       ...(agreement.commercialization === "master" ? agreement.owners.map((owner) => owner.percent) : [allocation.indyana_percent]),
@@ -199,8 +217,11 @@ export function contractErrors(agreements: MasterAgreement[], fallback: Allocati
     }
   }
   intervals.sort((a, b) => a.start.localeCompare(b.start));
-  for (let index = 1; index < intervals.length; index++) {
-    if (intervals[index].start <= intervals[index - 1].end) errors.push(`${intervals[index - 1].label} y ${intervals[index].label}: las vigencias se superponen.`);
+  for (let index = 0; index < intervals.length; index++) {
+    for (const previous of intervals.slice(0, index)) {
+      if (intervals[index].start <= previous.end && agreementScopesOverlap(previous.agreement, intervals[index].agreement))
+        errors.push(`${previous.label} y ${intervals[index].label}: las vigencias se superponen para la misma distribuidora/cuenta.`);
+    }
   }
   return errors;
 }
@@ -212,7 +233,7 @@ export function agreementIncome(agreement: MasterAgreement | undefined, income: 
   // Statements are monthly in the published mart and use the first day as their canonical date.
   return income.reduce((sum, item) => {
     const date = `${item.statement_month}-01`;
-    return sum + (date >= start && date <= end ? item.amount_usd : 0);
+    return sum + (date >= start && date <= end && (!agreement || incomeMatchesAgreement(agreement, item)) ? item.amount_usd : 0);
   }, 0);
 }
 

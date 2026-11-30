@@ -7,6 +7,8 @@ import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Disc3, FilePe
 import styles from "./MasterContractsModule.module.css";
 import { DistributionContractsPanel } from "./DistributionContractsPanel";
 import { DistributionContractPicker } from "./DistributionContractPicker";
+import { ArtistContractModelPicker } from "./ArtistContractModelPicker";
+import type { ArtistContractModel } from "./artistContractModelLogic";
 import type { DistributionContract } from "./distributionContractLogic";
 import { ArtistContractsPanel, artistBeneficiaries, type ArtistContract } from "./ArtistContractsPanel";
 import { MasterAgreementsEditor, visibleAgreements, type MasterAgreement } from "./MasterAgreementsEditor";
@@ -66,6 +68,8 @@ export type ContractDetail = ContractItem & {
   };
   artist_contracts: ArtistContract[];
   distribution_contracts?: DistributionContract[];
+  artist_contract_templates?: ArtistContractModel[];
+  artist_model_proposal?: { numbers: number[]; message: string } | null;
   first_sale_date: string | null;
   first_sale_precision: "day" | "month" | null;
   first_statement_date: string | null;
@@ -354,7 +358,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
           <span className={`${styles.status} ${closed && !associationValidation.pending ? styles.closed : styles.open}`}>{associationValidation.pending ? "Revisión pendiente" : closed ? "Cerrado" : "Abierto"}</span>
           {canEditCurrent && !openAgreementId && dirty && <button type="button" className={styles.secondaryButton} disabled={saving || errors.length > 0} onClick={() => void save()}><FilePenLine size={16} />{saving ? "Guardando..." : "Guardar"}</button>}
         </header>
-
+        {detail.artist_model_proposal && !detail.version && <p className={styles.fieldHint} role="status">{detail.artist_model_proposal.message}</p>}
         <div className={styles.identityLine}>
           <div><span>ISRC</span><strong>{detail.isrc}</strong></div>
           <div><span>Período de reportes</span><strong>{detail.first_month || "-"} a {detail.last_month || "-"}</strong></div>
@@ -371,6 +375,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
         <div className={styles.detailColumns}>
           <div className={styles.formColumn}>
             <MasterAgreementsEditor
+              showConditions={!wml}
               agreements={agreements}
               fallbackAllocation={draft}
               canEdit={canEditCurrent}
@@ -383,6 +388,11 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
             {errors.length > 0 && <div className={styles.validationErrors} role="alert">{errors.map((error) => <p key={error}>{error}</p>)}</div>}
 
             {openAgreementId && <>
+              {!wml && activeAgreement && <ArtistContractModelPicker agreement={activeAgreement} allocation={allocation}
+                models={detail.artist_contract_templates || []} catalogArtists={detail.artist_suggestions.artists} canEdit={canEditCurrent}
+                onChange={next => updateDraft({ has_contract: true,
+                  agreement_confirmed: !!repartition(next, agreementAllocation(next, draft)),
+                  agreements: agreements.map(item => item.id === next.id ? next : item) })} />}
               {(activeAgreement?.allocation_model === "pools" || (activeAgreement?.commercialization === "master" && activeAgreement.contract_kind !== "project")) && contractFor(allocation.principal) && <div className={styles.contractReference}>
                 <span>Contrato de {contractFor(allocation.principal)?.artist_name}: {artistBeneficiaries(contractFor(allocation.principal)!).map((item) => `${item.name}: ${percent(item.percent || 0)}%`).join(" · ")}</span>
                 {canEditCurrent && <button type="button" className={styles.secondaryButton} onClick={() => applyPrincipalContract(contractFor(allocation.principal)!)}>Usar propuesta</button>}
@@ -413,7 +423,8 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
               {detail.updated_at && <p className={styles.auditLine}>Último guardado: {detail.updated_at} por {detail.updated_by || "-"}.</p>}
               <div className={styles.actions}>
                 {canEditCurrent && <button type="button" className={styles.secondaryButton} disabled={saving || errors.length > 0 || (!dirty && detail.version > 0)} onClick={() => void save()}><FilePenLine size={16} />{saving ? "Guardando..." : "Guardar"}</button>}
-                {canApprove && canEdit && <button type="button" className={styles.primaryButton} disabled={saving || errors.length > 0 || (!closed && associationsIncomplete)} onClick={() => void save(!closed)}><Check size={16} />{closed ? "Reabrir" : "Cerrar reparto"}</button>}
+                {canApprove && canEdit && <button type="button" className={styles.primaryButton} disabled={saving || errors.length > 0 || (!closed && (associationsIncomplete || !draft.agreement_confirmed
+                  || agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft)))))} onClick={() => void save(!closed)}><Check size={16} />{closed ? "Reabrir" : "Cerrar reparto"}</button>}
               </div>
             </section>
             </>}
@@ -461,7 +472,8 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
         {editingArtist && <div className={styles.modalBackdrop}>
           <div className={styles.artistModal} role="dialog" aria-modal="true" aria-label={`Contrato de ${editingArtist}`}>
             <ArtistContractsPanel canEdit={canEditCurrent} initialArtist={editingArtist} onBack={() => setEditingArtist(null)} onMessage={onMessage}
-              onSaved={(items) => setDetail((current) => current ? { ...current, artist_contracts: items.filter((item) => item.is_active) } : current)} />
+              onSaved={(items) => setDetail((current) => current ? { ...current, artist_contracts: items.filter((item) => item.is_active) } : current)}
+              onModelsSaved={items => setDetail(current => current ? { ...current, artist_contract_templates: items } : current)} />
           </div>
         </div>}
       </section>

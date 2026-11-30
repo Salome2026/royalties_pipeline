@@ -16,6 +16,7 @@ from scripts.lib.report_precision import exact_sum as _exact_sum, stable_sum as 
 from app.master_contracts import parse_artists, validate_split, _period_start, _period_end
 from app.master_contract_income import associated_income_isrc
 from app.royalty_reports.contractual import allocation_rows, beneficiary_key
+from app.contract_scope import matches_income
 
 
 def freeze_snapshot(frame: pl.DataFrame, contracts: list[dict], manifest: dict, *,
@@ -161,8 +162,7 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
                     validate_split(split, True, False)
                     for agreement in agreements:
                         shares = allocation_rows(agreement, split)
-                        rows.append((_period_start(agreement["effective_from"]),
-                            _period_end(agreement["effective_until"]) if agreement.get("effective_until") else _period_start(snapshot["as_of"]), shares))
+                        rows.append((agreement, shares))
                 except (ValueError, TypeError, KeyError, ZeroDivisionError):
                     rows = []
             prepared[root] = rows
@@ -196,8 +196,8 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
                 day = _period_start(month)
             except ValueError:
                 continue
-            for start, end, shares in rules(root):
-                if not start <= day <= end:
+            for agreement, shares in rules(root):
+                if not matches_income(agreement, piece, snapshot["as_of"]):
                     continue
                 value = float(piece["amount_usd"] or 0)
                 applied = True

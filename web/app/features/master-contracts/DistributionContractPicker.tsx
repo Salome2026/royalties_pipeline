@@ -21,8 +21,12 @@ export function DistributionContractPicker({ agreement, allocation, contracts, c
       </select></label>
     </div>
     {contracts.length === 0 && <p className={styles.fieldHint}>Todavía no hay contratos de distribución. Podés cargar el reparto a mano o crear uno desde Contratos de distribución.</p>}
+    {contract && (contract.catalog_from || contract.catalog_until) && <p className={styles.fieldHint}>Lanzamientos entre {contract.catalog_from || "el inicio"} y {contract.catalog_until || "la actualidad"}. Confirmá la fecha de la obra original antes de aplicarlo.</p>}
     {canEdit && contract && <div className={styles.actions}><button type="button" className={styles.secondaryButton}
-      onClick={() => onChange(applyDistributionContract(agreement, allocation, contract))}>Aplicar contrato</button></div>}
+      onClick={() => {
+        if ((contract.catalog_from || contract.catalog_until) && !window.confirm("¿Confirmás que la fecha de lanzamiento de la obra original corresponde a las condiciones de este contrato?")) return;
+        onChange(applyDistributionContract(agreement, allocation, contract));
+      }}>Aplicar contrato</button></div>}
     {agreement.distribution_contract_number && <p className={styles.fieldHint}>Contrato aplicado: nro. {agreement.distribution_contract_number} · versión {agreement.distribution_contract_version}.
       {canEdit && <button type="button" className={styles.isrcButton} onClick={() => onChange({ ...agreement,
         distribution_contract_number: undefined, distribution_contract_version: undefined })}> Desvincular y conservar los datos</button>}
