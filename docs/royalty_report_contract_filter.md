@@ -34,6 +34,18 @@ sin ISRC solo entran si las asociaciones publicadas resuelven un único ISRC,
 respetando exclusiones y productos pendientes. La selección requiere acceso de
 backoffice a reportes y contratos y no está habilitada para WML.
 
+La selección congelada también limita los candidatos leídos desde BigQuery,
+antes de exportar o descargar filas. Incluye ISRC seleccionados, alias nativos
+publicados, referencias positivas y productos validados que puedan aportar
+ingresos a esos temas. Si todos los acuerdos tienen cuenta explícita, se limita
+además a la unión de esas cuentas. Campos de extensión no conocidos amplían la
+preselección; nunca se descarta ingreso por falta de una columna promovida.
+Las palabras clave y el período mantienen su intersección con el contrato.
+El trabajador conserva el filtro exacto final de cuentas, vigencias, asociaciones,
+exclusiones y prioridad del ISRC nativo; esta optimización no redefine el reparto.
+El orden original se conserva ordenando los candidatos, sin ordenar primero el
+histórico completo. Aplica a detalle, resúmenes, conteo, Excel, Sheets y PDF.
+
 Verificación: `scripts.qa.qa_report_contract_filter` cubre selección múltiple,
 intersección con palabras, ambos ejes temporales, detalle completo, conteo,
 asociaciones ambiguas y excluidas, conservación del importe y snapshots obsoletos.

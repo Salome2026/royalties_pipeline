@@ -9,7 +9,7 @@ from .projection import bigquery_schema
 WHITESPACE = "[\\x09-\\x0D \\x{0085}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}]"
 
 
-def association_candidates(manifest, aliases, keys):
+def association_candidates(manifest, aliases, keys, *, parameter="associated_keys"):
     """Pull native code candidates, then validate full reference context in the worker."""
     names = {field["name"] for field in manifest["fields"]}
 
@@ -31,9 +31,9 @@ def association_candidates(manifest, aliases, keys):
         bigquery.ScalarQueryParameter(field, "STRING", value) for field, value in zip(fields, key)
     ]) for key in keys]
     option = " OR ".join(options)
-    predicate = (f"EXISTS (SELECT 1 FROM UNNEST(@associated_keys) k WHERE "
+    predicate = (f"EXISTS (SELECT 1 FROM UNNEST(@{parameter}) k WHERE "
                  f"{text('source')} = k.source AND {text('account')} = k.account AND ({option}))")
-    return predicate, [bigquery.ArrayQueryParameter("associated_keys", "STRUCT", values)]
+    return predicate, [bigquery.ArrayQueryParameter(parameter, "STRUCT", values)]
 
 
 def source_query(table, kind, manifest, params, report, *, associated_keys=()):

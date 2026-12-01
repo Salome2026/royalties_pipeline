@@ -1,6 +1,7 @@
 """Read complete source occurrences from the report's pinned BigQuery tables."""
 
 from pathlib import Path
+import json
 
 import polars as pl
 import pyarrow.parquet as pq
@@ -10,7 +11,7 @@ from app.royalty_scope import use_scope
 from scripts.lib.product_income import ISRC
 from scripts.lib.dashgo_video_identity import compile_video_groups
 from . import projection as codec
-from .archive_query import source_query
+from .archive_query import source_query, association_candidates
 from .large_read import MIN_EXPORT_ROWS, parquet_batches
 from .publication import LABELS, PublicationError, file_sha, read_json, write_json
 from .transport import arrow_batches, use_storage_read_api
@@ -75,6 +76,62 @@ def product_extra_candidates_sql(fields,parameter='candidate_products'):
             f"NOT REGEXP_CONTAINS(COALESCE({isrc},''),@candidate_isrc_pattern)")
 
 
+def contract_source_candidates(snapshot, catalog, allocation):
+    """A conservative candidate set; the worker still applies the exact frozen filter."""
+    if snapshot is None:
+        return None
+    roots = set(snapshot['isrcs'])
+    codes = set(roots)
+    for row in catalog:
+        if row.get('catalog_key') not in {'ISRC:' + code for code in roots}:
+            continue
+        codes.update(str(row.get('isrcs') or '').split(' | '))
+        codes.update(key[5:] for key in row.get('catalog_aliases') or [] if key.startswith('ISRC:'))
+    codes.discard('')
+    keys = [json.loads(key) for key, matches in snapshot['associations']['included'].items() if roots.intersection(matches)]
+    products = [key for key, product in allocation['products'].items()
+                if product.get('status') == 'validated' and any(track['isrc'] in codes for track in product.get('tracks') or [])]
+    agreements = snapshot.get('agreements') or []
+    scopes = None
+    if snapshot.get('schema_version') == 2 and agreements and all(a.get('source_accounts') for a in agreements):
+        scopes = sorted({(pair['source'], pair['account']) for a in agreements for pair in a['source_accounts']})
+    return {'isrcs': sorted(codes), 'associated_keys': keys, 'products': products, 'source_accounts': scopes}
+
+
+def restrict_contract_source(sql, arguments, manifest, selection):
+    if selection is None:
+        return sql, arguments
+    aliases = {field['name']: field['column'] for field in manifest['fields'] if field['column']}
+    names = {field['name'] for field in manifest['fields']}
+    code_fields = ['asset_isrc', 'isrc', 'ISRC', 'Asset ISRC', 'YouTube Asset ISRC']
+    # Unknown extension fields must broaden a candidate selection, never hide income.
+    if any(name in names and name not in aliases for name in code_fields):
+        candidates = ['TRUE']
+    else:
+        candidates = [f"REGEXP_REPLACE(UPPER(TRIM(CAST(`{aliases[name]}` AS STRING))), r'[^A-Z0-9]', '') IN UNNEST(@contract_isrcs)"
+                      for name in code_fields if name in aliases]
+    extra_arguments = [bigquery.ArrayQueryParameter('contract_isrcs', 'STRING', selection['isrcs'])]
+    if selection['associated_keys']:
+        predicate, params = association_candidates(manifest, aliases, selection['associated_keys'], parameter='contract_associated_keys')
+        candidates.append(predicate); extra_arguments.extend(params)
+    if selection['products']:
+        product_fields = ['product_upc', 'UPC Code', 'UPC', 'Product UPC', 'upc', 'catalog_number', 'Catalogue Number', 'Catalog Number']
+        candidates.append('TRUE' if any(name in names and name not in aliases for name in product_fields)
+                          else '(' + product_key_sql(aliases) + ') IN UNNEST(@contract_products)')
+        extra_arguments.append(bigquery.ArrayQueryParameter('contract_products', 'STRING', selection['products']))
+    predicate = '(' + ' OR '.join(candidates or ['FALSE']) + ')'
+    if selection['source_accounts'] and {'source', 'account'} <= aliases.keys():
+        scopes = []
+        for index, (source, account) in enumerate(selection['source_accounts']):
+            scopes.append(f"(LOWER(TRIM(CAST(`{aliases['source']}` AS STRING)))=@contract_source_{index} AND LOWER(TRIM(CAST(`{aliases['account']}` AS STRING)))=@contract_account_{index})")
+            extra_arguments.extend([bigquery.ScalarQueryParameter(f'contract_source_{index}', 'STRING', source),
+                                    bigquery.ScalarQueryParameter(f'contract_account_{index}', 'STRING', account)])
+        predicate += ' AND (' + ' OR '.join(scopes) + ')'
+    # Sort the selected movements, not the complete input before restricting it.
+    inner = sql.removesuffix(' ORDER BY _origin_position')
+    return 'SELECT * FROM (' + inner + ') AS contract_candidates WHERE ' + predicate + ' ORDER BY _origin_position', [*arguments, *extra_arguments]
+
+
 def coalesced_batches(batches,size=16384):
     import pyarrow as pa
     pending=[];rows=0
@@ -111,7 +168,7 @@ def order_completed_files(target, positions, rows):
     sorted_path.replace(positions);source_path.replace(target)
 
 
-def read_source(publications, release, kind, params, report, folder, *, export_bucket=None, associated_keys=()):
+def read_source(publications, release, kind, params, report, folder, *, export_bucket=None, associated_keys=(), contract_selection=None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     manifest = release["components"][kind]["manifest"]
@@ -142,6 +199,7 @@ def read_source(publications, release, kind, params, report, folder, *, export_b
                 bigquery.ArrayQueryParameter("candidate_products", "STRING", products),
                 bigquery.ScalarQueryParameter("candidate_isrc_pattern", "STRING", ISRC.pattern),
             ])
+    sql, arguments = restrict_contract_source(sql, arguments, manifest, contract_selection)
     config = bigquery.QueryJobConfig(query_parameters=arguments, labels=LABELS, maximum_bytes_billed=100_000_000_000)
     query = publications.client.query(sql, job_config=config, location="US")
     result = query.result(timeout=1800)

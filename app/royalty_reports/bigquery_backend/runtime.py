@@ -32,7 +32,7 @@ from scripts.build_executive_royalty_pdf import build_executive_royalty_pdf
 from scripts.lib.product_income import use_product_income
 from .delivery import DetailRows, artifact, build_files
 from .publication import PublicationError, digest, file_sha, read_json, write_json, LABELS
-from .reader import read_dashgo_groups, read_source
+from .reader import read_dashgo_groups, read_source, contract_source_candidates
 from .selection import SpooledSelection, write_selection
 
 
@@ -226,6 +226,7 @@ class BigQueryReportBackend:
 
     def selection(self, release, params, *, complete, manifest, paths, policy, count_only=False, keyword_index=None):
         release_key = digest(release)
+        contract_selection = self.source_contract_selection(manifest, paths)
         key = digest({"release": release_key, "params": params, "filter": manifest.get("distribution_contract_filter"),
                       **({"keyword_associations": keyword_index} if keyword_index is not None else {})})
         folder = self.root / "selections" / key
@@ -233,7 +234,8 @@ class BigQueryReportBackend:
             lock = self.cache_locks.setdefault(key, Lock())
         with lock:
             raw = read_source(self.publications, release, "raw", params, report, folder,
-                              export_bucket=self.export_bucket, associated_keys=candidate_keys(keyword_index, params["keywords"]))
+                              export_bucket=self.export_bucket, associated_keys=candidate_keys(keyword_index, params["keywords"]),
+                              contract_selection=contract_selection)
             prepared = folder / "prepared.parquet"
             marker = folder / "prepared.json"
             with self.context(release, paths, manifest, policy), use_keyword_associations(keyword_index):
@@ -258,12 +260,24 @@ class BigQueryReportBackend:
                             write_json(spool_receipt, {"rows": spool.detail.count, "headers": spool.detail.columns,
                                 "summary_sha": file_sha(spool.summary), "detail_sha": file_sha(spool.detail.source)})
         groups = pl.DataFrame()
-        if release["scope"] == "regular" and not count_only and params["source"] in (None, "dashgo"):
+        contract_sources = (contract_selection or {}).get('source_accounts')
+        needs_dashgo = not contract_sources or any(source == 'dashgo' for source, _ in contract_sources)
+        if release["scope"] == "regular" and not count_only and params["source"] in (None, "dashgo") and needs_dashgo:
             with self.lock:
                 group_lock = self.cache_locks.setdefault(release_key, Lock())
             with group_lock:
                 groups = read_dashgo_groups(self.publications, release, self.root / "video_groups" / release_key)
         return prepared, groups, spool
+
+    @staticmethod
+    def source_contract_selection(manifest, paths):
+        snapshot = manifest.get('distribution_contract_filter')
+        if snapshot is None:
+            return None
+        catalog = pl.scan_parquet(paths['marts/catalog_master.parquet'])
+        fields = [name for name in ('catalog_key', 'isrcs', 'catalog_aliases') if name in catalog.collect_schema()]
+        return contract_source_candidates(snapshot, catalog.select(fields).collect().to_dicts(),
+                                          read_json(paths['marts/product_income_allocations.json']))
 
     def detail_count(self, captured, params):
         _, release, paths, policy = captured
@@ -305,6 +319,7 @@ class BigQueryReportBackend:
                 summary_inputs["song_path"] = read_source(
                     self.publications, release, "song", params, report, prepared.parent,
                     export_bucket=self.export_bucket,
+                    contract_selection=self.source_contract_selection(manifest, paths),
                 )
         set_report_job_stage(request.job_id, "building")
         with TemporaryDirectory(dir=output_root) as temp_name:
