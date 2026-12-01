@@ -14,6 +14,27 @@ de los contratos numerados. No se migran ni reescriben contratos existentes.
 Los nombres físicos históricos de las tablas se conservan; `template_type`
 ausente significa distribución y `artist` identifica un modelo con dos bolsas.
 
+## Biblioteca única de artistas
+
+Contratos de artistas muestra en un mismo listado los contratos por beneficiarios
+y los contratos con bolsas y titulares, con búsqueda por artista o número.
+Seleccionar un contrato abre su formulario en la misma pantalla. No hay un
+submenú separado de master y participaciones. Al crear un contrato se elige
+su reparto dentro del formulario.
+
+Los contratos por beneficiarios conservan sus registros e historial originales.
+Su número se asigna en la numeración común mediante una referencia de identidad
+`artist_beneficiaries` a `artist_key`: no contiene una copia de sus porcentajes,
+vigencias ni beneficiarios. La numeración es explícita, transaccional, requiere
+permiso de edición y es idempotente; una lectura nunca crea números.
+Los contratos nuevos reciben su número al guardar, dentro de la misma transacción.
+Una participación numerada consulta la versión original del historial del artista.
+
+El filtro de reportes reconoce también las referencias anteriores que ya guardan
+artista y versión. Resuelve el número solo en la selección congelada del reporte,
+sin escribir ni cambiar el reparto de las fichas. Una coincidencia de nombre sin
+referencia contractual no vincula una obra a un contrato.
+
 El mismo contrato numerado de artista se puede elegir en el master del tema
 o como contrato interno de una participación en otra ficha. Para esa participación
 se calculan los beneficiarios con el reparto completo de la versión elegida.

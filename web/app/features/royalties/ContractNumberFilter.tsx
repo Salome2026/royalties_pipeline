@@ -46,7 +46,7 @@ export function ContractNumberFilter({ value, onChange }: { value: string; onCha
         {loading ? <small><LoaderCircle size={14} /> Cargando contratos…</small> : error ? <small role="alert">{error}</small> : !visible.length ? <small>No se encontraron contratos.</small> : visible.map((item) => {
           const selected = parsed.numbers.includes(item.number);
           return <button type="button" key={item.number} aria-pressed={selected} disabled={Boolean(parsed.error) || (!selected && parsed.numbers.length >= 100)} onClick={() => toggle(item.number)}>
-            <span><strong>{item.number} · {item.template_type === "artist" ? "Artista" : "Distribución"}</strong><small>{item.label}{item.sublabel ? ` / ${item.sublabel}` : ""}</small></span>
+            <span><strong>{item.number} · {item.template_type?.startsWith("artist") ? "Artista" : "Distribución"}</strong><small>{item.label}{item.sublabel ? ` / ${item.sublabel}` : ""}</small></span>
             {selected && <Check size={18} />}
           </button>;
         })}

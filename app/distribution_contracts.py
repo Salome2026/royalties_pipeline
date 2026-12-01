@@ -80,6 +80,28 @@ def list_contract_templates(conn: Any) -> list[dict]:
     return [_record(row) for row in conn.execute("SELECT * FROM master_distribution_contracts ORDER BY number").fetchall()]
 
 
+def artist_contract_numbers(conn: Any) -> dict[str, int]:
+    """Number identity only; the existing artist record remains the sole terms source."""
+    return {row["artist_key"]: row["number"] for row in list_contract_templates(conn)
+            if row.get("template_type") == "artist_beneficiaries"}
+
+
+def with_artist_contract_numbers(conn: Any, artists: list[dict]) -> list[dict]:
+    numbers = artist_contract_numbers(conn)
+    return [{**row, "number": numbers.get(row["artist_key"])} for row in artists]
+
+
+def number_artist_contract(conn: Any, artist: dict, *, actor: str) -> int:
+    require_distribution_scope(conn)
+    conn.execute("SELECT singleton FROM master_distribution_contract_counter WHERE singleton = 1 FOR UPDATE").fetchone()
+    existing = artist_contract_numbers(conn).get(artist["artist_key"])
+    if existing is not None:
+        return existing
+    terms = {"template_type": "artist_beneficiaries", "artist_key": artist["artist_key"],
+             "label": artist["artist_name"], "sublabel": "Beneficiarios"}
+    return _save_template(conn, terms, number=None, expected_version=0, actor=actor)["number"]
+
+
 def save_distribution_contract(conn: Any, contract: dict, *, number: int | None, expected_version: int, actor: str) -> dict:
     return _save_template(conn, validate_terms(contract), number=number, expected_version=expected_version, actor=actor)
 
@@ -168,6 +190,14 @@ def _template_version(conn: Any, number: int, version: int) -> dict:
     require_distribution_scope(conn)
     if number is None or version is None:
         raise ValueError("La referencia al contrato aplicado debe tener número y versión completos.")
+    identity = conn.execute(db_sql(conn, "SELECT payload_json FROM master_distribution_contracts WHERE number = ?"), (number,)).fetchone()
+    identity = json.loads(identity["payload_json"]) if identity else {}
+    if identity.get("template_type") == "artist_beneficiaries":
+        row = conn.execute(db_sql(conn, "SELECT payload_json FROM master_artist_contract_history WHERE artist_key = ? AND version = ?"),
+                           (identity["artist_key"], version)).fetchone()
+        if row is None:
+            raise ValueError("El contrato aplicado o su versión no existe. Volvé a seleccionarlo.")
+        return {**json.loads(row["payload_json"]), "template_type": "artist_beneficiaries"}
     row = conn.execute(db_sql(conn, "SELECT number, payload_json FROM master_distribution_contract_history WHERE number = ? AND version = ?"),
                        (number, version)).fetchone()
     if row is None:
@@ -177,6 +207,11 @@ def _template_version(conn: Any, number: int, version: int) -> dict:
 
 def artist_template_beneficiaries(template: dict) -> list[dict]:
     from app.master_contracts import validate_split, validate_contract_beneficiaries
+    if template.get("template_type") == "artist_beneficiaries":
+        from app.master_contracts import contract_beneficiaries
+        result = deepcopy(contract_beneficiaries(template))
+        validate_contract_beneficiaries(result)
+        return result
     from app.royalty_reports.contractual import allocation_rows
     agreement = deepcopy(template.get("agreement") or {})
     agreement["effective_from"] = "2000-01-01"  # Validation only; no economic dates are invented or saved.
@@ -210,7 +245,7 @@ def validate_distribution_references(conn: Any, split: dict) -> None:
         for row in participation_contracts(agreement, split):
             rule = row["rule"]
             template = _template_version(conn, rule["contract_number"], rule.get("contract_version"))
-            if (template.get("template_type") != "artist" or rule.get("treatment") != "artist_contract"
+            if (template.get("template_type") not in {"artist", "artist_beneficiaries"} or rule.get("treatment") != "artist_contract"
                     or agreement.get("allocation_model") != "pools"):
                 raise ValueError("La participación debe aplicar un contrato de artista dentro del reparto con bolsas.")
             if (artist_key(row.get("artist") or "") != artist_key(template["artist_name"])

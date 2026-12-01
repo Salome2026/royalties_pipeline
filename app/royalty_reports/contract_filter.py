@@ -7,6 +7,23 @@ import json
 import polars as pl
 from app.contract_scope import contract_number, contract_numbers, matches_source, participation_contracts
 
+
+def _numbered_artist_references(agreement, fallback, numbers):
+    """Resolve existing artist/version references in a frozen copy, never in saved songs."""
+    from app.master_contracts import artist_key
+    captured = deepcopy(agreement)
+    allocation = captured.get('allocation') or {key: deepcopy(fallback.get(key)) for key in
+        ('principal', 'principal_percent', 'principal_rule', 'participants', 'indyana_percent', 'apply_guest_contracts')}
+    changed = False
+    for rule in [allocation.get('principal_rule'), *((row.get('rule') for row in allocation.get('participants') or []))]:
+        if (rule and rule.get('treatment') == 'artist_contract' and not rule.get('contract_number')
+                and rule.get('contract_version') is not None and artist_key(rule.get('contract_artist') or '') in numbers):
+            rule['contract_number'] = numbers[artist_key(rule['contract_artist'])]
+            changed = True
+    if changed:
+        captured['allocation'] = allocation
+    return captured
+
 CURRENT = ContextVar('royalty_contract_filter', default=None)
 
 
@@ -24,9 +41,13 @@ def freeze_filter(numbers, templates, snapshot):
     missing = set(numbers) - known.keys()
     if missing:
         raise ValueError('No existen los contratos: ' + ', '.join(map(str, sorted(missing))))
+    artist_numbers = {row['artist_key']: row['number'] for row in templates
+                      if row.get('template_type') == 'artist_beneficiaries' and row['number'] in numbers}
     agreements = []
     for row in snapshot["contracts"]:
         for agreement in row["split"].get("agreements") or []:
+            if artist_numbers:
+                agreement = _numbered_artist_references(agreement, row['split'], artist_numbers)
             if not set(numbers) & contract_numbers(agreement, row["split"]):
                 continue
             captured = {"isrc": row["isrc"], **agreement}

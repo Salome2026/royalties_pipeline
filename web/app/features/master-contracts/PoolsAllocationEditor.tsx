@@ -199,7 +199,8 @@ export function PoolsAllocationEditor({ agreement, allocation, canEdit, artistOp
               <label>Retención para<input list={optionsId} disabled={!canEdit} value={rule.retained_recipient || ""} onChange={(event) => updateRow(index, { rule: { ...rule, retained_recipient: event.target.value } })} /></label>
               </>}
               {contract && !contractApplied && <div className={styles.ruleReference}><span>Contrato disponible · versión {contract.version}: {availableBeneficiaries.map((item) => `${item.name}: ${percent(item.percent || 0)}%`).join(" · ")}</span>
-                {canEdit && <button type="button" className={styles.secondaryButton} onClick={() => updateRow(index, { rule: { treatment: "artist_contract", beneficiaries: structuredClone(artistBeneficiaries(contract)), contract_artist: contract.artist_name, contract_version: contract.version } })}>Usar contrato</button>}
+                {canEdit && <button type="button" className={styles.secondaryButton} onClick={() => updateRow(index, { rule: { treatment: "artist_contract", beneficiaries: structuredClone(artistBeneficiaries(contract)), contract_artist: contract.artist_name, contract_version: contract.version,
+                  ...(contract.number ? { contract_number: contract.number } : {}) } })}>Usar contrato</button>}
               </div>}
               {rule.contract_artist && <small className={styles.fieldHint}>Contrato: {rule.contract_number ? `${rule.contract_number} · ` : ""}{rule.contract_artist} · versión {rule.contract_version}</small>}
             </div>}

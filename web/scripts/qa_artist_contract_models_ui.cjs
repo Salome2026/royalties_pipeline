@@ -9,6 +9,12 @@ const url = process.argv[3], output = process.argv[4];
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [], unexpected = [], writes = [];
+    const artists = ['Aneley', 'Candu Dominguez', 'Dj Plaga', 'G Sony', 'Sofi B'].map((name, index) => ({
+      number: 10017 + index, artist_key: name.toLowerCase(), artist_name: name, indyana_percent: 70,
+      beneficiaries: [{ name: 'Indyana', percent: 70 }, { name, percent: 30 }],
+      has_contract: true, effective_from: '2024-01', is_project: false, is_active: true, notes: 'Nota anterior', version: 1,
+      updated_by: 'fixture', updated_at: '2026-01-01',
+    }));
     page.on('pageerror', error => errors.push(error.message));
     const allocation = { principal: 'Gusty DJ', principal_percent: 30, indyana_percent: null, participants: [],
       apply_guest_contracts: false, principal_rule: { treatment: 'direct' } };
@@ -41,7 +47,16 @@ const url = process.argv[3], output = process.argv[4];
       const reply = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       if (pathname === '/api/session') return reply({ authenticated: true, user: { username: 'fixture', role: 'admin', canEdit: true } });
       if (pathname === '/api/wml') return reply({ enabled: false });
-      if (pathname === '/api/master-contract-artists' && request.method() === 'GET') return reply({ items: [] });
+      if (pathname === '/api/master-contract-artists') {
+        if (request.method() === 'PUT') {
+          const payload = request.postDataJSON(); writes.push({ artist: payload.artist_name, ...payload });
+          const artist = artists.find(row => row.artist_name === payload.artist_name);
+          assert(artist, 'Only an existing fixture artist may be saved');
+          Object.assign(artist, payload, { version: payload.expected_version + 1 });
+          return reply(artist);
+        }
+        return reply({ items: artists });
+      }
       if (pathname === '/api/master-contract-templates') {
         if (request.method() === 'PUT') {
           const payload = request.postDataJSON(); writes.push(payload);
@@ -133,7 +148,19 @@ const url = process.argv[3], output = process.argv[4];
     await page.screenshot({ path: output + '/same-artist-model-used-in-participation.png', fullPage: true });
     await page.getByRole('button', { name: 'Volver al catálogo', exact: true }).click();
     await page.getByRole('button', { name: 'Contratos de artistas', exact: true }).click();
-    await page.getByRole('button', { name: 'Master y participaciones', exact: true }).click();
+    await page.getByText('6 contratos', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Master y participaciones', exact: true }).count(), 0);
+    await page.screenshot({ path: output + '/unified-artist-library.png', fullPage: true });
+    await page.getByRole('button', { name: /10018.*Candu Dominguez/ }).click();
+    await page.getByRole('heading', { name: '10018 · Candu Dominguez', exact: true }).waitFor();
+    const originalBeneficiaries = structuredClone(artists[1].beneficiaries);
+    await page.getByRole('textbox', { name: 'Notas', exact: true }).fill('Nota actualizada en la misma pantalla');
+    await page.getByRole('button', { name: 'Guardar contrato', exact: true }).click();
+    await page.getByText('Versión 2', { exact: true }).waitFor();
+    assert.deepEqual(artists[1].beneficiaries, originalBeneficiaries);
+    assert.equal(artists[1].effective_from, '2024-01');
+    assert.equal(artists[1].number, 10018);
+    await page.screenshot({ path: output + '/existing-artist-same-editor.png', fullPage: true });
     await page.getByRole('button', { name: /10016.*Gusty DJ/ }).click();
     await page.getByRole('combobox', { name: 'Ingresos alcanzados', exact: true }).selectOption('selected');
     await page.getByLabel('FUGA / indy', { exact: true }).check();
@@ -141,7 +168,21 @@ const url = process.argv[3], output = process.argv[4];
     await page.getByText('Versión 3', { exact: true }).waitFor();
     assert.deepEqual(model.source_accounts, [{ source: 'fuga', account: 'indy' }]);
     await page.screenshot({ path: output + '/artist-library-helper.png', fullPage: true });
-    assert.deepEqual(errors, []); assert.deepEqual(unexpected, []); assert.equal(writes.length, 4);
+    await page.getByRole('textbox', { name: 'Buscar artista', exact: true }).fill('10016');
+    await page.getByText('1 contratos', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: output + '/unified-artist-library-mobile.png', fullPage: true });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole('button', { name: 'Volver a repartos por ISRC', exact: true }).click();
+    await page.getByRole('button', { name: 'Otro master', exact: true }).click();
+    await page.getByRole('button', { name: /Contrato principal.*Master/ }).click();
+    await page.getByRole('button', { name: 'Contrato de Gusty DJ', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Contrato de Gusty DJ', exact: true });
+    await dialog.getByRole('heading', { name: 'Contrato 10016 · Gusty DJ', exact: true }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Master y participaciones', exact: true }).count(), 0);
+    await page.screenshot({ path: output + '/same-library-from-participation.png', fullPage: true });
+    assert.deepEqual(errors, []); assert.deepEqual(unexpected, []); assert.equal(writes.length, 5);
     console.log('UI: Contracts remains primary, solo model closes, guest waits, existing guest artist contract applies, notes/references/associations preserved, desktop/mobile: PASS');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

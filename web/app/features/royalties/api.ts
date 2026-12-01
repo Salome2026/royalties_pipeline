@@ -84,7 +84,7 @@ export async function requestContractReportArtists(): Promise<string[]> {
   return (await response.json()).artists || [];
 }
 
-export type DistributionReportContract = { number: number; label: string; sublabel: string; template_type?: "distribution" | "artist" };
+export type DistributionReportContract = { number: number; label: string; sublabel: string; template_type?: "distribution" | "artist" | "artist_beneficiaries" };
 export async function requestDistributionReportContracts(): Promise<DistributionReportContract[]> {
   const response = await fetch("/api/report-distribution-contracts", { cache: "no-store" });
   if (!response.ok) throw await responseError(response, "No se pudieron cargar los contratos.");

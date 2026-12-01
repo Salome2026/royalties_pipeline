@@ -9050,7 +9050,30 @@ def get_master_contract_artists(
     with operational_connect() as conn:
         require_master_contract_user(conn, x_vpo_username, "access")
         items = list_artist_contracts(conn)
+        if not is_wml() and is_postgres_connection(conn):
+            from app.distribution_contracts import with_artist_contract_numbers
+            items = with_artist_contract_numbers(conn, items)
     return {"items": items, "total": len(items), "reports_effective": not is_wml()}
+
+
+@app.post("/master-contract-artists/numbering")
+def number_existing_artist_contracts(
+    x_vpo_api_key: str | None = Header(default=None),
+    x_vpo_username: str | None = Header(default=None),
+):
+    require_api_key(x_vpo_api_key)
+    from app.distribution_contracts import number_artist_contract, with_artist_contract_numbers, require_distribution_scope
+    with operational_connect() as conn:
+        actor = require_master_contract_user(conn, x_vpo_username, "edit")
+        try:
+            require_distribution_scope(conn)
+            artists = list_artist_contracts(conn)
+            for artist in artists:
+                number_artist_contract(conn, artist, actor=actor)
+            items = with_artist_contract_numbers(conn, artists)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    return {"items": items, "total": len(items)}
 
 
 @app.get("/master-contract-templates")
@@ -9101,6 +9124,9 @@ def put_master_contract_artist(
             saved = save_artist_contract(
                 conn, request.model_dump(), expected_version=request.expected_version, actor=actor,
             )
+            if not is_wml() and is_postgres_connection(conn):
+                from app.distribution_contracts import number_artist_contract
+                saved["number"] = number_artist_contract(conn, saved, actor=actor)
         except ValueError as exc:
             status_code = 409 if "cambió desde" in str(exc) else 400
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
@@ -9444,6 +9470,8 @@ def get_master_contract(
         contracts = active_artist_contracts(conn)
         from app.distribution_contracts import list_contract_templates
         contract_templates = list_contract_templates(conn) if not is_wml() and is_postgres_connection(conn) else []
+        numbers = {row["artist_key"]: row["number"] for row in contract_templates if row.get("template_type") == "artist_beneficiaries"}
+        with_artist_numbers = [{**row, "number": numbers.get(row["artist_key"])} for row in contracts.values()] if contract_templates else list(contracts.values())
         distribution_contracts = [row for row in contract_templates if row.get("template_type", "distribution") == "distribution"]
         choices = read_contract_association_choices(conn)
         review = read_association_review_states(conn).get(clean, {})
@@ -9493,7 +9521,7 @@ def get_master_contract(
         "title": catalog_row.get("track_title"),
         "artists_informed": catalog_row.get("artist_statement"),
         "artist_suggestions": suggestions,
-        "artist_contracts": list(contracts.values()),
+        "artist_contracts": with_artist_numbers,
         "artist_contract_templates": [row for row in contract_templates if row.get("template_type") == "artist"],
         "artist_contract_links_supported": not is_wml(),
         "artist_model_proposal": artist_model_proposal,
