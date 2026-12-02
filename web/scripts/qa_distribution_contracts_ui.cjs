@@ -58,7 +58,7 @@ assert.ok(url && output, "Provide Playwright module, local app URL and evidence 
     await page.goto(url, { waitUntil: "networkidle", timeout: 180000 });
     await page.getByRole("button", { name: "Contratos", exact: true }).first().click();
     await page.getByRole("button", { name: "Contratos de distribución", exact: true }).click();
-    await page.getByRole("textbox", { name: "Sello", exact: true }).fill("Sello de prueba");
+    await page.getByRole("textbox", { name: "Nombre del contrato", exact: true }).fill("Sello de prueba");
     await page.getByRole("spinbutton", { name: "Bolsa master porcentaje" }).fill("30");
     await page.getByRole("button", { name: "Agregar destinatario", exact: true }).click();
     await page.getByLabel("Destinatario 2", { exact: true }).fill("Socio");
@@ -71,10 +71,10 @@ assert.ok(url && output, "Provide Playwright module, local app URL and evidence 
     await page.screenshot({ path: path.join(output, "distribution-template-desktop.png"), fullPage: true, animations: "disabled" });
     // The same label needs a different sublabel; the number is assigned by the server.
     await page.getByRole("button", { name: "Nuevo contrato de distribución", exact: true }).click();
-    await page.getByRole("textbox", { name: "Sello", exact: true }).fill("Sello de prueba");
+    await page.getByRole("textbox", { name: "Nombre del contrato", exact: true }).fill("Sello de prueba");
     await page.getByRole("spinbutton", { name: "Bolsa master porcentaje" }).fill("25");
     assert.equal(await page.getByRole("button", { name: "Guardar contrato", exact: true }).isDisabled(), true);
-    await page.getByRole("textbox", { name: "Subsello (opcional)", exact: true }).fill("Pop");
+    await page.getByRole("textbox", { name: "Variante (opcional)", exact: true }).fill("Pop");
     await page.getByRole("button", { name: "Guardar contrato", exact: true }).click();
     await page.getByRole("heading", { name: "Contrato nro. 10011", exact: true }).waitFor();
     await page.getByRole("button", { name: "Volver a contratos", exact: true }).click();

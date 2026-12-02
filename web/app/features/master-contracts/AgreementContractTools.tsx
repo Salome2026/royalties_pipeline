@@ -8,10 +8,11 @@ import { DistributionContractPicker } from "./DistributionContractPicker";
 import type { DistributionContract } from "./distributionContractLogic";
 import styles from "./MasterContractsModule.module.css";
 
-export function AgreementContractTools({ agreement, allocation, models, contracts, catalogArtists, canEdit, legacyArtist, onArtistChange, onDistributionChange }: {
+export function AgreementContractTools({ agreement, allocation, models, contracts, catalogArtists, canEdit, legacyArtist, onArtistChange, onDistributionChange, onCreate }: {
   agreement: MasterAgreement; allocation: Allocation; models: ArtistContractModel[]; contracts: DistributionContract[];
   catalogArtists: string[]; canEdit: boolean; legacyArtist?: ReactNode;
   onArtistChange: (agreement: MasterAgreement) => void; onDistributionChange: (agreement: MasterAgreement) => void;
+  onCreate?: (kind: "distribution" | "artist") => void;
 }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState(agreement.contract_number ? "artist" : agreement.commercialization === "distribution" || (agreement.commercialization === "pending" && contracts.length) ? "distribution" : "artist");
@@ -35,6 +36,7 @@ export function AgreementContractTools({ agreement, allocation, models, contract
           canEdit={canEdit} onChange={next => { onArtistChange(next); setOpen(false); }} />
         {legacyArtist}
       </>}
+      {onCreate && canEdit && <button type="button" className={styles.secondaryButton} onClick={() => onCreate(kind as "distribution" | "artist")}>Crear contrato de {kind === "distribution" ? "distribución" : "artista"} y usarlo</button>}
     </div>}
   </div>;
 }

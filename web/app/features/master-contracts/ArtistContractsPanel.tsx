@@ -45,13 +45,16 @@ function contractDraft(item: ArtistContract): Draft {
   return { ...item, beneficiaries: structuredClone(artistBeneficiaries(item)) };
 }
 
-export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist, onSaved, onModelsSaved }: {
+export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist, onSaved, onModelsSaved, createOnly = false, onUseModel, onUseArtist }: {
   canEdit: boolean;
   onBack: () => void;
   onMessage: (message: Message | null) => void;
   initialArtist?: string;
   onSaved?: (items: ArtistContract[]) => void;
   onModelsSaved?: (models: ArtistContractModel[]) => void;
+  createOnly?: boolean;
+  onUseModel?: (model: ArtistContractModel) => void;
+  onUseArtist?: (artist: ArtistContract) => void;
 }) {
   const [items, setItems] = useState<ArtistContract[]>([]);
   const [models, setModels] = useState<ArtistContractModel[]>([]);
@@ -90,6 +93,11 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
   useEffect(() => {
     if (!loaded || loading || initialized.current) return;
     initialized.current = true;
+    if (createOnly) {
+      setSelectedKey(null); setKind("pools");
+      setDraft({ ...blankDraft(), artist_name: initialArtist || "", beneficiaries: [{ name: "Indyana", percent: null }, { name: initialArtist || "", percent: null }] });
+      return;
+    }
     const item = initialArtist ? items.find((row) => beneficiaryKey(row.artist_name) === beneficiaryKey(initialArtist)) : items[0];
     const model = initialArtist ? models.find(row => beneficiaryKey(row.artist_name) === beneficiaryKey(initialArtist)) : !item ? models[0] : undefined;
     if (initialArtist) setQuery(initialArtist);
@@ -97,7 +105,7 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
     setKind(!item && model ? "pools" : "beneficiaries");
     setDraft(item ? contractDraft(item) : { ...blankDraft(), artist_name: initialArtist || "",
       beneficiaries: [{ name: "Indyana", percent: null }, { name: initialArtist || "", percent: null }] });
-  }, [initialArtist, items, models, loaded, loading]);
+  }, [initialArtist, items, models, loaded, loading, createOnly]);
 
   const filtered = useMemo(() => [
     ...items.map(item => ({ key: `artist:${item.artist_key}`, name: item.artist_name, number: item.number,
@@ -149,6 +157,7 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
       onMessage({ type: "ok", text: "Contrato guardado. Solo se sugerirá en fichas nuevas; los repartos guardados no cambiaron." });
       const updated = await load();
       if (updated) onSaved?.(updated);
+      onUseArtist?.(data);
     } catch (error) {
       onMessage({ type: "error", text: error instanceof Error ? error.message : "No se pudo guardar el contrato." });
     } finally {
@@ -186,8 +195,8 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
           });
         }}><RefreshCw size={18} /></button>
       </header>
-      <div className={styles.artistLayout}>
-        <div className={styles.artistList}>
+      <div className={createOnly ? styles.inlineContractForm : styles.artistLayout}>
+        {!createOnly && <div className={styles.artistList}>
           <div className={styles.artistListTools}>
             <div className={styles.searchBox}><Search size={18} /><input aria-label="Buscar artista" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Artista o número" /></div>
             {canEdit && <button type="button" className={styles.iconButton} disabled={busy} title="Nuevo contrato" aria-label="Nuevo contrato" onClick={newContract}><Plus size={18} /></button>}
@@ -205,15 +214,17 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
             </button>)}
             {!loading && filtered.length === 0 && <p className={styles.artistEmpty}>No hay contratos para esta búsqueda.</p>}
           </div>
-        </div>
+        </div>}
         <div>
         {!selectedKey && canEdit && <label className={styles.conditionField}>Reparto del contrato<select disabled={busy || !loaded} value={kind} onChange={event => {
-          if (!changed || window.confirm("Hay cambios sin guardar. ¿Cambiar el reparto del contrato?")) { setKind(event.target.value as typeof kind); setModelDirty(false); setDraft(blankDraft()); }
+          if (!changed || window.confirm("Hay cambios sin guardar. ¿Cambiar el reparto del contrato?")) { setKind(event.target.value as typeof kind); setModelDirty(false); setDraft({ ...blankDraft(), artist_name: initialArtist || "", beneficiaries: [{ name: "Indyana", percent: null }, { name: initialArtist || "", percent: null }] }); }
         }}><option value="beneficiaries">Beneficiarios</option><option value="pools">Bolsas y titulares del master</option></select></label>}
         {kind === "pools" ? <ArtistContractModelEditor key={`${selectedKey || "new-model"}:${editorRevision}`} model={selectedModel} initialArtist={initialArtist} canEdit={canEdit && loaded}
+          saveLabel={onUseModel ? "Guardar contrato y usar en el tema" : undefined}
           onMessage={onMessage} onDirtyChange={setModelDirty} onSavingChange={setModelSaving} onSaved={model => {
             const updated = [...models.filter(row => row.number !== model.number), model];
             setModels(updated); setSelectedKey(`model:${model.number}`); setModelDirty(false); onModelsSaved?.(updated);
+            onUseModel?.(model);
           }} /> : <form className={styles.artistForm} onSubmit={(event) => void save(event)}>
           <div className={styles.sectionHeading}><h2>{selected ? `${selected.number ? `${selected.number} · ` : ""}${selected.artist_name}` : "Nuevo contrato"}</h2><span>{selected ? `Versión ${selected.version}` : "Número al guardar"}</span></div>
           <div className={styles.artistFormFields}>
@@ -237,7 +248,7 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
           <label className={styles.notesLabel}>Notas<textarea rows={3} maxLength={3000} disabled={!canEdit} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
           <p className={styles.safetyNote}>Una ficha de ISRC puede tener un reparto distinto. Los repartos cerrados se usan automáticamente en dashboards y reportes contractuales.</p>
           {selected && <p className={styles.auditLine}>Último guardado: {selected.updated_at} por {selected.updated_by}.</p>}
-          {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={saving || !changed || errors.length > 0 || draft.has_contract === null}><FilePenLine size={16} />{saving ? "Guardando..." : "Guardar contrato"}</button></div>}
+          {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={saving || !changed || errors.length > 0 || draft.has_contract === null}><FilePenLine size={16} />{saving ? "Guardando..." : onUseArtist ? "Guardar contrato y usar en el tema" : "Guardar contrato"}</button></div>}
         </form>}
         </div>
       </div>

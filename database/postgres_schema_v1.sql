@@ -10,6 +10,19 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 -- Helpers
 -- =========================================================
 
+CREATE TABLE IF NOT EXISTS master_contract_change_drafts (
+    isrc TEXT PRIMARY KEY, base_version INTEGER NOT NULL,
+    payload_json TEXT NOT NULL, version INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'applied', 'discarded')),
+    updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS master_contract_change_history (
+    isrc TEXT NOT NULL, version INTEGER NOT NULL, base_version INTEGER NOT NULL,
+    payload_json TEXT NOT NULL, status TEXT NOT NULL,
+    updated_by TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (isrc, version)
+);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now(),

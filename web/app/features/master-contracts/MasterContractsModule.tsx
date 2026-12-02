@@ -7,6 +7,8 @@ import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Disc3, FilePe
 import styles from "./MasterContractsModule.module.css";
 import { DistributionContractsPanel } from "./DistributionContractsPanel";
 import { AgreementContractTools } from "./AgreementContractTools";
+import { applyDistributionContract } from "./distributionContractLogic";
+import { applyArtistContractModel } from "./artistContractModelLogic";
 import type { ArtistContractModel } from "./artistContractModelLogic";
 import type { DistributionContract } from "./distributionContractLogic";
 import { ArtistContractsPanel, artistBeneficiaries, type ArtistContract } from "./ArtistContractsPanel";
@@ -58,6 +60,8 @@ type ContractList = {
 };
 
 export type ContractDetail = ContractItem & {
+  contract_changes_supported?: boolean;
+  contract_change?: ContractChange | null;
   associated_income_groups: Array<{ codes: Array<{ kind: string; code: string; source: string; account: string }>; amount_usd: number }>;
   accounts: string | null;
   artist_suggestions: {
@@ -83,6 +87,8 @@ export type ContractDetail = ContractItem & {
   distribution_recipients_supported?: boolean;
 };
 
+type ContractChange = { split: Split; base_version: number; version: number;
+  status: "pending" | "applied" | "discarded"; updated_by: string; updated_at: string };
 type Message = { type: "ok" | "error"; text: string };
 type Props = {
   canEdit: boolean;
@@ -132,6 +138,8 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
   const [draft, setDraft] = useState<Split | null>(null);
   const [openAgreementId, setOpenAgreementId] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
+  const [preparingChange, setPreparingChange] = useState(false);
+  const [creatingContract, setCreatingContract] = useState<{ kind: "distribution" | "artist"; agreementId: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingArtist, setEditingArtist] = useState<string | null>(null);
@@ -176,7 +184,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
 
   useEffect(() => { void loadList(); }, [loadList]);
   useEffect(() => {
-    if (!editingArtist && !leaveForDashboard) return;
+    if (!editingArtist && !leaveForDashboard && !creatingContract) return;
     const previousFocus = document.activeElement as HTMLElement | null;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -195,7 +203,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
       cancelAnimationFrame(frame); document.removeEventListener("keydown", trapFocus);
       document.body.style.overflow = overflow; previousFocus?.focus();
     };
-  }, [editingArtist, leaveForDashboard, saving]);
+  }, [editingArtist, leaveForDashboard, creatingContract, saving]);
 
   async function openDetail(isrc: string) {
     setLoading(true);
@@ -208,6 +216,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
       setDraft(structuredClone(loaded.split));
       setOpenAgreementId(visibleAgreements(loaded.split.agreements, loaded.split, loaded.first_statement_date)[0]?.id || null);
       setClosed(loaded.closed);
+      setPreparingChange(false);
       setAssociationValidation({ loading: true, pending: 0, error: "" });
     } catch (error) {
       onMessage({ type: "error", text: error instanceof Error ? error.message : "No se pudo abrir el ISRC." });
@@ -217,11 +226,11 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
   }
 
   const dirty = detail && draft && (
-    JSON.stringify(draft) !== JSON.stringify(detail.split)
+    JSON.stringify(draft) !== JSON.stringify(preparingChange && detail.contract_change?.status === "pending" ? detail.contract_change.split : detail.split)
     || closed !== detail.closed
     || (!detail.closed && detail.version > 0 && Object.keys(detail.participant_proposal?.added || {}).length > 0)
   );
-  const canEditCurrent = canEdit && (!closed || canApprove);
+  const canEditCurrent = canEdit && (!closed || preparingChange || (!detail?.contract_changes_supported && canApprove));
   const agreements = draft ? visibleAgreements(draft.agreements, draft, detail?.first_statement_date || null) : [];
   const activeAgreement = agreements.find((item) => item.id === openAgreementId);
   const allocation = draft ? agreementAllocation(activeAgreement, draft) : null;
@@ -242,6 +251,31 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
 
   function updateDraft(patch: Partial<Split>) {
     setDraft((current) => current ? { ...current, ...patch } : current);
+  }
+
+  function prepareChange() {
+    if (!detail) return;
+    const change = detail.contract_change;
+    if (change?.status === "pending" && change.base_version !== detail.version) {
+      onMessage({ type: "error", text: "La ficha aprobada cambió. Descartá el cambio anterior y preparalo sobre la versión vigente." }); return;
+    }
+    setDraft(structuredClone(change?.status === "pending" ? change.split : detail.split));
+    setPreparingChange(true);
+  }
+
+  async function discardChange() {
+    if (!detail || !window.confirm("¿Descartar el cambio en preparación? La ficha aprobada seguirá igual.")) return;
+    setSaving(true);
+    try {
+      const change = detail.contract_change;
+      if (change?.status === "pending") {
+        const result = await requestJson<ContractChange>(`/api/master-contracts/${encodeURIComponent(detail.isrc)}/change?expected_version=${change.version}`, { method: "DELETE" });
+        setDetail({ ...detail, contract_change: result });
+      }
+      setDraft(structuredClone(detail.split)); setPreparingChange(false);
+      onMessage({ type: "ok", text: "Cambio descartado. La ficha aprobada sigue cerrada y sin modificaciones." });
+    } catch (error) { onMessage({ type: "error", text: error instanceof Error ? error.message : "No se pudo descartar el cambio." }); }
+    finally { setSaving(false); }
   }
 
   function contractFor(artist: string): ArtistContract | undefined {
@@ -281,10 +315,10 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
     });
   }
 
-  async function save(nextClosed = closed, completeReview = false) {
-    if (!detail || !draft || !canEditCurrent) return;
+  async function save(nextClosed = closed, completeReview = false, approveChange = false) {
+    if (!detail || !draft || (!canEditCurrent && !(canEdit && canApprove && detail.closed))) return;
     if (errors.length) { onMessage({ type: "error", text: errors[0] }); return; }
-    if ((completeReview || (nextClosed && !detail.closed)) && associationsIncomplete) {
+    if ((completeReview || approveChange || (nextClosed && !detail.closed)) && associationsIncomplete) {
       onMessage({ type: "error", text: associationValidation.error || (associationValidation.loading
         ? "Esperá a que termine la validación de códigos asociados."
         : `Hay ${associationValidation.pending} códigos por validar. Incluí o descartá las propuestas antes de cerrar.`) });
@@ -292,6 +326,21 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
     }
     setSaving(true);
     try {
+      let changeVersion: number | undefined;
+      if (preparingChange) {
+        const change = await requestJson<ContractChange>(`/api/master-contracts/${encodeURIComponent(detail.isrc)}/change`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ split: { ...draft, agreements }, base_version: detail.version,
+            expected_version: detail.contract_change?.version || 0 }),
+        });
+        setDetail(current => current ? { ...current, contract_change: change } : current);
+        setDraft(structuredClone(change.split));
+        if (!approveChange) {
+          onMessage({ type: "ok", text: "Cambio guardado en preparación. La ficha aprobada sigue cerrada y se usa en las liquidaciones." });
+          return true;
+        }
+        changeVersion = change.version;
+      }
       if (agreements.some((item) => item.allocation_model === "pools") && !detail.pool_contracts_supported) {
         const current = await requestJson<ContractDetail>(`/api/master-contracts/${encodeURIComponent(detail.isrc)}?include_income=false`);
         if (!current.pool_contracts_supported) throw new Error("El servicio de contratos se está actualizando. Tu borrador no se guardó; volvé a intentar en unos minutos.");
@@ -300,7 +349,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
       const saved = await requestJson<{
         split: Split; closed: boolean; version: number;
         updated_by: string; updated_at: string;
-        association_review_pending?: boolean; association_pending_count?: number;
+        association_review_pending?: boolean; association_pending_count?: number; contract_change?: ContractChange;
       }>(`/api/master-contracts/${encodeURIComponent(detail.isrc)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -309,11 +358,13 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
           closed: nextClosed,
           expected_version: detail.version,
           complete_association_review: completeReview,
+          change_draft_version: changeVersion,
         }),
       });
       setDetail({ ...detail, ...saved, participant_proposal: null });
       setDraft(structuredClone(saved.split));
       setClosed(saved.closed);
+      setPreparingChange(false);
       onMessage({ type: "ok", text: saved.closed ? "Reparto guardado y cerrado. Se usa automáticamente en dashboards y reportes contractuales." : "Borrador guardado." });
       void loadList();
       return true;
@@ -366,10 +417,18 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
 
         {wml && <WmlReferences isrc={detail.isrc} />}
         {!wml && closed && associationValidation.pending > 0 && <p className={styles.warning} role="status">Hay {associationValidation.pending} códigos por validar. La revisión de asociaciones está abierta; el reparto aprobado sigue vigente para los ingresos ya identificados.</p>}
-        <ContractAssociationsPanel key={detail.isrc} isrc={detail.isrc} version={detail.version} canEdit={canEditCurrent && !saving}
+        {!wml && detail.closed && detail.contract_changes_supported && <section className={styles.changeNotice} aria-label="Versión aprobada">
+          <div><strong>Ficha cerrada · versión {detail.version}</strong><p>{preparingChange
+            ? "Estás preparando un cambio. Las liquidaciones siguen usando la versión aprobada hasta que confirmes el cambio."
+            : detail.contract_change?.status === "pending" ? "Hay un cambio en preparación. La versión aprobada sigue vigente."
+            : "Podés preparar otro acuerdo o corregir esta ficha conservando la versión aprobada."}</p></div>
+          {canEdit && !preparingChange && <button type="button" className={styles.secondaryButton} disabled={saving} onClick={prepareChange}>{detail.contract_change?.status === "pending" ? "Continuar cambio" : "Preparar cambio"}</button>}
+          {canEdit && (preparingChange || detail.contract_change?.status === "pending") && <button type="button" className={styles.textAction} disabled={saving} onClick={() => void discardChange()}>Descartar cambio</button>}
+        </section>}
+        <ContractAssociationsPanel key={detail.isrc} isrc={detail.isrc} version={detail.version} canEdit={(canEditCurrent || (canEdit && canApprove)) && !saving}
           choices={draft.code_association_overrides || []} onChange={(choices) => updateDraft({ code_association_overrides: choices })}
           onValidationChange={setAssociationValidation} />
-        {!wml && closed && (detail.association_review_pending || dirty) && canEditCurrent && <button type="button" className={styles.primaryButton} disabled={saving || associationsIncomplete || errors.length > 0} onClick={() => void save(closed, true)}>Finalizar revisión de asociaciones</button>}
+        {!wml && closed && !preparingChange && (detail.association_review_pending || dirty) && canEdit && canApprove && <button type="button" className={styles.primaryButton} disabled={saving || associationsIncomplete || errors.length > 0} onClick={() => void save(closed, true)}>Finalizar revisión de asociaciones</button>}
 
         <div className={styles.contractSheetBody}>
           <div className={styles.formColumn}>
@@ -388,6 +447,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
               renderContractTools={!wml ? agreement => <AgreementContractTools key={agreement.id} agreement={agreement} allocation={allocation}
                 models={detail.artist_contract_templates || []} catalogArtists={detail.artist_suggestions.artists} canEdit={canEditCurrent}
                 contracts={detail.distribution_contracts || []}
+                onCreate={kind => setCreatingContract({ kind, agreementId: agreement.id })}
                 onArtistChange={next => updateDraft({ has_contract: true,
                   agreement_confirmed: !!repartition(next, agreementAllocation(next, draft)),
                   agreements: agreements.map(item => item.id === next.id ? next : item) })}
@@ -432,13 +492,22 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
               <details className={styles.agreementName}><summary>Notas del tema</summary><label className={styles.notesLabel}>Notas del acuerdo<textarea disabled={!canEditCurrent} rows={3} value={draft.notes} onChange={(event) => updateDraft({ notes: event.target.value })} /></label></details>
               <p className={styles.sheetPending} role="status">{associationValidation.loading ? "Verificando códigos asociados..." : associationValidation.error || (associationValidation.pending ? `${associationValidation.pending} códigos por validar.`
                 : agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft))) ? "Falta completar las vigencias o las participaciones de los acuerdos."
-                : !draft.agreement_confirmed ? "Falta confirmar el acuerdo y los porcentajes." : closed ? "Reparto cerrado." : "Reparto completo y códigos validados. Podés cerrar la ficha.")}</p>
+                : !draft.agreement_confirmed ? "Falta confirmar el acuerdo y los porcentajes." : preparingChange ? "Cambio completo y códigos validados. Podés confirmar y aplicar el cambio." : closed ? "Reparto cerrado." : "Reparto completo y códigos validados. Podés cerrar la ficha.")}</p>
               {detail.updated_at && <p className={styles.auditLine}>Último guardado: {detail.updated_at} por {detail.updated_by || "-"}.</p>}
               <div className={styles.actions}>
-                {canEditCurrent && <button type="button" className={styles.secondaryButton} disabled={saving || errors.length > 0 || (!dirty && detail.version > 0)} onClick={() => void save()}><FilePenLine size={16} />{saving ? "Guardando..." : "Guardar"}</button>}
-                {canApprove && canEdit && <button type="button" className={styles.primaryButton} disabled={saving || errors.length > 0 || (!closed && (associationsIncomplete || !draft.agreement_confirmed
-                  || agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft)))))} onClick={() => void save(!closed)}><Check size={16} />{closed ? "Reabrir" : "Cerrar reparto"}</button>}
+                {canEditCurrent && <button type="button" className={styles.secondaryButton} disabled={saving || errors.length > 0 || (!dirty && detail.version > 0)} onClick={() => void save()}><FilePenLine size={16} />{saving ? "Guardando..." : preparingChange ? "Guardar cambio en preparación" : "Guardar"}</button>}
+                {canApprove && canEdit && (!closed || preparingChange || !detail.contract_changes_supported) && <button type="button" className={styles.primaryButton} disabled={saving || errors.length > 0 || ((!closed || preparingChange) && (associationsIncomplete || !draft.agreement_confirmed
+                  || agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft)))))} onClick={() => {
+                    if (preparingChange && !window.confirm("¿Confirmar y aplicar este cambio? Las liquidaciones nuevas usarán las vigencias y repartos que revisaste. Se conservará el historial anterior.")) return;
+                    void save(preparingChange || !closed, false, preparingChange);
+                  }}><Check size={16} />{preparingChange ? "Confirmar y aplicar cambio" : closed ? "Reabrir" : "Cerrar reparto"}</button>}
               </div>
+              {detail.closed && !preparingChange && detail.contract_changes_supported && canApprove && <details className={styles.agreementName}><summary>Retirar aprobación</summary>
+                <p className={styles.fieldHint}>Usá esta opción solo si el reparto aprobado deja de ser válido. Los ingresos quedarán pendientes hasta volver a cerrar la ficha.</p>
+                <button type="button" className={styles.textAction} disabled={saving || !!dirty} onClick={() => {
+                  if (window.confirm("¿Reabrir la ficha y retirar su reparto de las liquidaciones? Para preparar otro acuerdo sin retirar el actual, elegí Preparar cambio.")) void save(false);
+                }}>Reabrir ficha</button>
+              </details>}
             </section>
           </div>
 
@@ -468,6 +537,29 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
             <ArtistContractsPanel canEdit={canEditCurrent} initialArtist={editingArtist} onBack={() => setEditingArtist(null)} onMessage={onMessage}
               onSaved={(items) => setDetail((current) => current ? { ...current, artist_contracts: items.filter((item) => item.is_active) } : current)}
               onModelsSaved={items => setDetail(current => current ? { ...current, artist_contract_templates: items } : current)} />
+          </div>
+        </div>}
+        {creatingContract && <div className={styles.modalBackdrop}>
+          <div className={styles.artistModal} role="dialog" aria-modal="true" aria-label="Crear contrato sin salir del tema">
+            <p className={styles.fieldHint}>El tema conserva lo que estás cargando. Al guardar el contrato, se completará el acuerdo que elegiste; después podés revisar y guardar la ficha.</p>
+            {creatingContract.kind === "distribution" ? <DistributionContractsPanel createOnly initialName={allocation.principal} canEdit={canEditCurrent}
+              onBack={() => setCreatingContract(null)} onMessage={onMessage} onUse={contract => {
+                const target = agreements.find(item => item.id === creatingContract.agreementId);
+                if (target) updateDraft({ has_contract: true, agreements: agreements.map(item => item.id === target.id
+                  ? applyDistributionContract(target, agreementAllocation(target, draft), contract) : item) });
+                setDetail(current => current ? { ...current, distribution_contracts: [...(current.distribution_contracts || []), contract] } : current);
+                setCreatingContract(null);
+              }} /> : <ArtistContractsPanel createOnly initialArtist={allocation.principal} canEdit={canEditCurrent}
+              onBack={() => setCreatingContract(null)} onMessage={onMessage}
+              onSaved={items => setDetail(current => current ? { ...current, artist_contracts: items.filter(item => item.is_active) } : current)}
+              onModelsSaved={items => setDetail(current => current ? { ...current, artist_contract_templates: items } : current)}
+              onUseArtist={contract => { applyPrincipalContract(contract); setCreatingContract(null); }}
+              onUseModel={model => {
+                const target = agreements.find(item => item.id === creatingContract.agreementId);
+                if (target) updateDraft({ has_contract: true, agreements: agreements.map(item => item.id === target.id
+                  ? applyArtistContractModel(model, target, agreementAllocation(target, draft), detail.artist_suggestions.artists) : item) });
+                setCreatingContract(null);
+              }} />}
           </div>
         </div>}
       </section>

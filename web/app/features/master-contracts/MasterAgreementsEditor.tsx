@@ -1,11 +1,13 @@
 "use client";
 
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import styles from "./MasterContractsModule.module.css";
 import { agreementAllocation, nextAgreementStart, periodBoundary, poolAgreement, type Allocation, type MasterAgreement } from "./contractLogic";
 import { ContractConditionsEditor } from "./ContractConditionsEditor";
 import { agreementHeading, agreementSummary } from "./agreementPresentation";
+import { prepareAgreementChange } from "./agreementChangeLogic";
+import type { SourceAccount } from "./contractLogic";
 export type { MasterAgreement } from "./contractLogic";
 
 export type MasterOwner = { name: string; percent: number | null };
@@ -52,6 +54,13 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
   renderContractTools?: (agreement: MasterAgreement) => ReactNode;
   renderContent?: (agreement: MasterAgreement) => ReactNode;
 }) {
+  const [adding, setAdding] = useState(false);
+  const [purpose, setPurpose] = useState<"account" | "date">("account");
+  const [baseId, setBaseId] = useState("");
+  const [from, setFrom] = useState("");
+  const [newAccounts, setNewAccounts] = useState<SourceAccount[] | null>([]);
+  const [copyTerms, setCopyTerms] = useState(false);
+  const [addError, setAddError] = useState("");
 
   function update(index: number, patch: Partial<MasterAgreement>) {
     onChange(agreements.map((item, position) => position === index ? { ...item, ...patch } : item));
@@ -102,7 +111,7 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
             {open && <div className={styles.agreementBody} id={`agreement-${agreement.id}`}>
               <div className={`${styles.agreementFields} ${songLayout ? styles.songAgreementFields : ""}`}>
                 {index > 0 && !songLayout && <label>Nombre del contrato<input disabled={!canEdit} maxLength={120} value={agreement.label} onChange={(event) => update(index, { label: event.target.value })} /></label>}
-                <label>Comercialización
+                <label>{songLayout ? "Cómo se reparte este tema" : "Comercialización"}
                   <select disabled={!canEdit} value={agreement.commercialization} onChange={(event) => {
                     const commercialization = event.target.value as MasterAgreement["commercialization"];
                     const allocation = agreementAllocation(agreement, fallbackAllocation);
@@ -149,7 +158,29 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
           </section>;
         })}
       </div>
-      {songLayout && canEdit && canAdd && <button type="button" className={styles.textAction} disabled={agreements.length >= 20} onClick={addAgreement}><Plus size={16} />Agregar otro acuerdo</button>}
+      {songLayout && canEdit && canAdd && !adding && <button type="button" className={styles.textAction} disabled={agreements.length >= 20} onClick={() => {
+        setAdding(true); setBaseId(openId || agreements[0]?.id || ""); setFrom(""); setNewAccounts([]); setCopyTerms(false); setAddError("");
+      }}><Plus size={16} />Agregar otro acuerdo</button>}
+      {songLayout && canEdit && adding && <section className={styles.newAgreementForm} aria-label="Preparar otro acuerdo">
+        <h3>¿Para qué agregás otro acuerdo?</h3>
+        <label className={styles.checkboxLine}><input type="radio" name="agreement-purpose" checked={purpose === "account"} onChange={() => setPurpose("account")} />Para otra distribuidora o cuenta</label>
+        <label className={styles.checkboxLine}><input type="radio" name="agreement-purpose" checked={purpose === "date"} onChange={() => setPurpose("date")} />Para cambiar las condiciones desde una fecha</label>
+        <label className={styles.conditionField}>Acuerdo de referencia<select value={baseId} onChange={event => setBaseId(event.target.value)}>{agreements.map((item, index) => <option key={item.id} value={item.id}>{agreementHeading(item, index, agreements.length)} · {agreementSummary(item)}</option>)}</select></label>
+        <label className={styles.conditionField}>Nuevo acuerdo vigente desde<input type="date" value={from} onInput={event => setFrom(event.currentTarget.value)} /></label>
+        <p className={styles.fieldHint}>{purpose === "date" ? "Se conservará el reparto anterior hasta el día previo y se usará el nuevo desde esta fecha, para las mismas cuentas." : "El acuerdo anterior conserva sus fechas y cuentas. Elegí el alcance del nuevo para evitar superposiciones."} La vigencia se evalúa por mes de statement.</p>
+        {purpose === "account" && <ContractConditionsEditor value={{ source_accounts: newAccounts }} onChange={patch => setNewAccounts(patch.source_accounts ?? null)} />}
+        <label className={styles.checkboxLine}><input type="checkbox" checked={copyTerms} onChange={event => setCopyTerms(event.target.checked)} />Copiar el reparto y el contrato del acuerdo de referencia</label>
+        <p className={styles.fieldHint}>Si dejás esta opción vacía, podrás completar a mano o usar otro contrato guardado.</p>
+        {addError && <p className={styles.warning} role="alert">{addError}</p>}
+        <div className={styles.actions}><button type="button" className={styles.secondaryButton} onClick={() => setAdding(false)}>Cancelar</button>
+          <button type="button" className={styles.primaryButton} disabled={!from || agreements.length >= 20} onClick={() => {
+            try {
+              const id = `contract-${crypto.randomUUID()}`;
+              const next = prepareAgreementChange(agreements, fallbackAllocation, { id, baseId, purpose, from, sourceAccounts: newAccounts, copyTerms });
+              onChange(next); onOpenChange(id); setAdding(false);
+            } catch (error) { setAddError(error instanceof Error ? error.message : "Revisá los datos del nuevo acuerdo."); }
+          }}>Preparar acuerdo</button></div>
+      </section>}
     </section>
   );
 }

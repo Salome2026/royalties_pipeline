@@ -42,7 +42,7 @@ def validate_terms(contract: dict) -> dict:
     label = re.sub(r"\s+", " ", str(contract.get("label") or "")).strip()
     sublabel = re.sub(r"\s+", " ", str(contract.get("sublabel") or "")).strip()
     if not label or max(len(label), len(sublabel)) > 200:
-        raise ValueError("Ingresá un sello; sello y subsello admiten hasta 200 caracteres.")
+        raise ValueError("Ingresá un nombre de contrato; nombre y variante admiten hasta 200 caracteres.")
     pool = contract.get("master_pool_percent")
     if pool is None or not math.isfinite(float(pool)) or not 0 <= float(pool) <= 100:
         raise ValueError("Completá el porcentaje de comercialización entre 0 y 100.")
@@ -160,7 +160,7 @@ def _save_template(conn: Any, terms: dict, *, number: int | None, expected_versi
         WHERE label_key = ? AND sublabel_key = ? AND number <> ?"""),
         (artist_key(terms["label"]), artist_key(terms["sublabel"]), number or 0)).fetchone()
     if duplicate:
-        raise ValueError(f"El sello y subsello ya pertenecen al contrato nro. {duplicate['number']}. Usá un subsello diferente.")
+        raise ValueError(f"El nombre y la variante ya pertenecen al contrato nro. {duplicate['number']}. Usá una variante diferente.")
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     version = expected_version + 1
     payload = json.dumps(terms, ensure_ascii=False, sort_keys=True)

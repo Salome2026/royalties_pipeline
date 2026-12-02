@@ -433,6 +433,13 @@ class MasterContractSaveRequest(BaseModel):
     closed: bool = False
     expected_version: int = Field(default=0, ge=0)
     complete_association_review: bool = False
+    change_draft_version: int | None = Field(default=None, ge=1)
+
+
+class MasterContractChangeRequest(BaseModel):
+    split: MasterContractSplit
+    base_version: int = Field(..., ge=1)
+    expected_version: int = Field(default=0, ge=0)
 
 
 class MasterArtistContractSaveRequest(BaseModel):
@@ -9467,6 +9474,9 @@ def get_master_contract(
     with operational_connect() as conn:
         require_master_contract_user(conn, x_vpo_username, "access")
         saved = read_split(conn, clean)
+        from app.master_contract_changes import read_change
+        changes_supported = not is_wml() and is_postgres_connection(conn)
+        change = read_change(conn, clean) if changes_supported else None
         contracts = active_artist_contracts(conn)
         from app.distribution_contracts import list_contract_templates
         contract_templates = list_contract_templates(conn) if not is_wml() and is_postgres_connection(conn) else []
@@ -9540,6 +9550,8 @@ def get_master_contract(
         "accounts": catalog_row.get("accounts"),
         "split": proposed,
         "participant_proposal": participant_proposal,
+        "contract_changes_supported": changes_supported,
+        "contract_change": change,
         "distribution_recipients_supported": True,
         "closed": saved["closed"] if saved else False,
         **review,
@@ -9574,6 +9586,11 @@ def put_master_contract(
         if bool(previous and previous["closed"]) or request.closed or request.complete_association_review:
             require_master_contract_user(conn, actor, "approve")
         try:
+            if request.change_draft_version is not None:
+                if is_wml() or not request.closed or not previous or not previous["closed"]:
+                    raise ValueError("Confirmar un cambio conserva la ficha cerrada y requiere una versión aprobada.")
+                from app.master_contract_changes import check_change
+                check_change(conn, clean, base_version=request.expected_version, expected_version=request.change_draft_version)
             split = preserve_contract_associations(request.split.model_dump(), previous)
             for agreement in split.get("agreements") or []:
                 if agreement.get("distribution_recipients") is None:
@@ -9595,7 +9612,7 @@ def put_master_contract(
                 claims = read_contract_association_claims(conn)
                 items = master_contract_associations(clean, old_choices, claims)
                 validate_contract_associations(choices, old_choices, items)
-                if request.complete_association_review or (request.closed and not (previous or {}).get("closed")):
+                if request.complete_association_review or request.change_draft_version is not None or (request.closed and not (previous or {}).get("closed")):
                     validate_contract_association_closure(items, choices)
             saved = save_split(
                 conn, clean, split,
@@ -9609,10 +9626,49 @@ def put_master_contract(
                 ensure_review_schema(conn)
                 saved.update(save_association_review(conn, clean, saved["version"],
                     mart_release_cache().status().get("active_release_id") or "", items, choices, actor))
+            if request.change_draft_version is not None:
+                from app.master_contract_changes import finish_change
+                saved["contract_change"] = finish_change(conn, clean, expected_version=request.change_draft_version,
+                    actor=actor, status="applied", base_version=saved["version"], split=saved["split"])
         except ValueError as exc:
             status_code = 409 if "cambió desde" in str(exc) else 400
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     return {**saved, "reports_effective": not is_wml()}
+
+
+@app.put("/master-contracts/{isrc}/change")
+def put_master_contract_change(isrc: str, request: MasterContractChangeRequest,
+    x_vpo_api_key: str | None = Header(default=None), x_vpo_username: str | None = Header(default=None)):
+    require_api_key(x_vpo_api_key)
+    try:
+        clean = clean_isrc(isrc)
+        with operational_connect() as conn:
+            actor = require_master_contract_user(conn, x_vpo_username, "edit")
+            previous = read_split(conn, clean)
+            split = preserve_contract_associations(request.split.model_dump(), previous)
+            if request.split.code_association_overrides is not None:
+                split["code_association_overrides"] = [choice.model_dump(exclude_defaults=True) for choice in request.split.code_association_overrides]
+            from app.catalog_participant_review import preserve_review
+            split = preserve_review(split, previous, closed=False, actor=actor)
+            from app.master_contract_changes import save_change
+            return save_change(conn, clean, split, base_version=request.base_version,
+                expected_version=request.expected_version, actor=actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if "cambió desde" in str(exc) else 400, detail=str(exc)) from exc
+
+
+@app.delete("/master-contracts/{isrc}/change")
+def delete_master_contract_change(isrc: str, expected_version: int,
+    x_vpo_api_key: str | None = Header(default=None), x_vpo_username: str | None = Header(default=None)):
+    require_api_key(x_vpo_api_key)
+    try:
+        clean = clean_isrc(isrc)
+        with operational_connect() as conn:
+            actor = require_master_contract_user(conn, x_vpo_username, "edit")
+            from app.master_contract_changes import finish_change
+            return finish_change(conn, clean, expected_version=expected_version, actor=actor, status="discarded")
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if "cambió desde" in str(exc) else 400, detail=str(exc)) from exc
 
 
 def royalties_dashboard_input_columns() -> set[str]:

@@ -32,8 +32,59 @@ Los contratos internos de cada participación permanecen junto a esa participaci
 Los códigos conservan un resumen compacto y su revisión desplegable, con las
 mismas decisiones y reglas de validación. Confirmación, notas y guardado son de
 la ficha completa y permanecen accesibles aunque se cierren los desplegables.
-Agregar otro acuerdo mantiene la copia y propuesta de vigencia existentes.
-La reorganización no modifica cálculos, payloads, tablas ni contratos guardados.
+La reorganización inicial no modificó cálculos, payloads, tablas ni contratos
+guardados. El flujo integral siguiente amplía la carga explícita de acuerdos.
+
+## Carga integral y conservación de fichas cerradas (02/12/2026)
+
+La ficha permite cargar manualmente un acuerdo, usar un contrato guardado o
+crear uno sin salir del tema. Crear contrato de distribución / artista abre
+el mismo formulario de la biblioteca dentro de la ficha; Guardar contrato y
+usar en el tema crea la definición numerada y completa el acuerdo elegido.
+La ficha y sus notas se conservan en memoria; su guardado sigue siendo explícito.
+Crear un modelo no aplica cambios a otras fichas. Los contratos internos de
+participaciones conservan la biblioteca y selección existentes.
+
+Agregar otro acuerdo pide su propósito y una fecha. Para otra distribuidora
+o cuenta conserva intacto el acuerdo anterior y exige elegir un alcance.
+Para cambiar condiciones desde una fecha conserva las mismas cuentas y limita
+el acuerdo anterior al día previo, salvo que ya hubiera terminado antes.
+La fecha por statement sigue siendo mensual. Copiar reparto y referencia
+contractual es una elección explícita, inicialmente desmarcada; sin ella se
+preparan porcentajes pendientes para completar a mano o con otro contrato.
+Las superposiciones continúan bloqueadas por las mismas validaciones.
+
+Una ficha cerrada abre su versión aprobada en lectura. Preparar cambio conserva
+esa versión y permite guardar una propuesta aparte. Las tablas Postgres
+`master_contract_change_drafts` e `master_contract_change_history` guardan esa
+propuesta, versión de origen, estado, autor e historial. No escriben el reparto
+aprobado, los controles de asociados ni la biblioteca. Reportes y liquidaciones
+siguen leyendo exclusivamente `master_contract_splits`.
+
+Confirmar y aplicar cambio requiere permiso de aprobación, reparto completo,
+vigencias válidas y códigos validados. Usa el mismo endpoint y validaciones
+de aprobación existentes; reemplaza la ficha cerrada y finaliza la propuesta
+en una sola transacción. Ante fallo, ambas operaciones se revierten. Descartar
+un cambio conserva su historial y deja intacta la ficha aprobada. Cada guardado
+comprueba la versión aprobada y la revisión de la propuesta: un cambio
+concurrente impide sobrescribir una decisión posterior. Los clientes anteriores
+conservan su guardado habitual; si actualizan la ficha, una propuesta anterior
+queda bloqueada por su versión de origen.
+
+Retirar aprobación conserva la opción deliberada de reabrir una ficha, con
+explicación y confirmación. Preparar cambios no la utiliza. WML conserva su
+flujo anterior y no habilita este almacén. No existe fallback SQLite.
+
+La auditoría previa leyó 552 fichas, 469 cerradas y 83 abiertas. Las 469 cerradas
+(446 con bolsas y 23 con reparto directo; 147 distribución y 322 master)
+pasaron validación contractual, referencias y cálculo del 100% sin modificar
+sus payloads. No requieren conversión, numeración nueva ni reapertura.
+`qa_contract_changes` verifica el ciclo y la transacción contra tablas temporales
+de PostgreSQL; exige `VPO_QA_POSTGRES_CONTRACT_CHANGES=1` y las variables de
+conexión habituales. Las pruebas no escriben tablas operativas públicas.
+`qa_agreement_changes.mjs` comprueba acuerdos por cuenta y por fecha.
+La prueba visual aislada está en `web/qa/ContractIntegralFixture.tsx`; se monta
+en una ruta temporal de desarrollo y nunca debe publicarse esa ruta.
 
 ## Biblioteca única de artistas
 

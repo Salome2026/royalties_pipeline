@@ -23,12 +23,13 @@ function contractDraft(item: DistributionContract): Draft {
 }
 type Message = { type: "ok" | "error"; text: string };
 
-export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
+export function DistributionContractsPanel({ canEdit, onBack, onMessage, createOnly = false, initialName = "", onUse }: {
   canEdit: boolean; onBack: () => void; onMessage: (message: Message | null) => void;
+  createOnly?: boolean; initialName?: string; onUse?: (contract: DistributionContract) => void;
 }) {
   const [items, setItems] = useState<DistributionContract[]>([]);
   const [query, setQuery] = useState("");
-  const [draft, setDraft] = useState<Draft>(blankDraft);
+  const [draft, setDraft] = useState<Draft>(() => ({ ...blankDraft(), label: initialName }));
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -52,7 +53,7 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
   if (draft.source_accounts && !draft.source_accounts.length) errors.push("Seleccioná el alcance del contrato.");
   const duplicate = items.find((item) => item.number !== draft.number && beneficiaryKey(item.label) === beneficiaryKey(draft.label)
     && beneficiaryKey(item.sublabel) === beneficiaryKey(draft.sublabel));
-  if (duplicate) errors.push(`El sello y subsello ya pertenecen al contrato nro. ${duplicate.number}. Usá un subsello diferente.`);
+  if (duplicate) errors.push(`El nombre y la variante ya pertenecen al contrato nro. ${duplicate.number}. Usá una variante diferente.`);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!canEdit || saving || !loaded || errors.length || !draft.label.trim()) return;
@@ -68,6 +69,7 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
       const saved = data as DistributionContract;
       setItems((current) => [...current.filter((item) => item.number !== saved.number), saved].sort((a, b) => a.number - b.number));
       setDraft(contractDraft(saved));
+      onUse?.(saved);
       onMessage({ type: "ok", text: `Contrato nro. ${saved.number} guardado. Ya podés aplicarlo a los temas de distribución.` });
     } catch (error) {
       onMessage({ type: "error", text: error instanceof Error ? error.message : "No se pudo guardar el contrato." });
@@ -80,25 +82,25 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
       <div className={styles.heading}><span>Contratos</span><h1>Contratos de distribución</h1><p>Guardá las bolsas y los destinatarios para reutilizarlos en los temas.</p></div>
       <button type="button" className={styles.iconButton} aria-label="Actualizar contratos" disabled={loading || saving} onClick={() => leave(() => void load())}><RefreshCw size={18} /></button>
     </header>
-    <div className={styles.artistLayout}>
-      <div className={styles.artistList}>
+    <div className={createOnly ? styles.inlineContractForm : styles.artistLayout}>
+      {!createOnly && <div className={styles.artistList}>
         <div className={styles.artistListTools}>
-          <div className={styles.searchBox}><Search size={18} /><input aria-label="Buscar número, sello o subsello" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Número, sello o subsello" /></div>
+          <div className={styles.searchBox}><Search size={18} /><input aria-label="Buscar número, nombre o variante" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Número, nombre o variante" /></div>
           {canEdit && <button type="button" className={styles.iconButton} aria-label="Nuevo contrato de distribución" disabled={saving} onClick={() => leave(() => setDraft(blankDraft()))}><Plus size={18} /></button>}
         </div>
         <div className={styles.listMeta}><span>{loading ? "Cargando..." : `${filtered.length} contratos`}</span></div>
         <div className={styles.artistRows}>{filtered.map((item) => <button type="button" key={item.number} disabled={saving}
           className={`${styles.artistRow} ${draft.number === item.number ? styles.artistRowSelected : ""}`} onClick={() => leave(() => setDraft(contractDraft(item)))}>
-          <span><strong>Nro. {item.number} · {item.label}</strong><small>{item.sublabel || "Sin subsello"}</small></span>
+          <span><strong>Nro. {item.number} · {item.label}</strong><small>{item.sublabel || "Sin variante"}</small></span>
           <span className={styles.artistPercent}>{item.master_pool_percent.toLocaleString("es-AR", { maximumFractionDigits: 4 })}%<small>Comercialización</small></span>
         </button>)}{!loading && filtered.length === 0 && <p className={styles.artistEmpty}>No hay contratos para esta búsqueda.</p>}</div>
-      </div>
+      </div>}
       <form className={styles.artistForm} onSubmit={(event) => void save(event)}>
         <div className={styles.sectionHeading}><h2>{draft.number ? `Contrato nro. ${draft.number}` : "Nuevo contrato"}</h2><span>{draft.version ? `Versión ${draft.version}` : "Sin guardar"}</span></div>
         <div className={styles.artistFormFields}>
           <label>Número<input readOnly value={draft.number ?? "Automático al guardar"} /></label>
-          <label>Sello<input required maxLength={200} disabled={!canEdit || saving} value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} /></label>
-          <label>Subsello (opcional)<input maxLength={200} disabled={!canEdit || saving} value={draft.sublabel} onChange={(event) => setDraft({ ...draft, sublabel: event.target.value })} /></label>
+          <label>Nombre del contrato<input required maxLength={200} disabled={!canEdit || saving} value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} /></label>
+          <label>Variante (opcional)<input maxLength={200} disabled={!canEdit || saving} value={draft.sublabel} onChange={(event) => setDraft({ ...draft, sublabel: event.target.value })} /></label>
         </div>
         <PoolsAllocationEditor initialOnly agreement={draft.agreement} allocation={blankAllocation} canEdit={canEdit && !saving}
           artistOptions={[]} artistContracts={[]} distributionRecipientsSupported onEditArtist={() => {}}
@@ -108,7 +110,7 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage }: {
         <label className={styles.notesLabel}>Notas<textarea rows={3} maxLength={3000} disabled={!canEdit || saving} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
         <p className={styles.fieldHint}>Al aplicar el contrato se completan estos campos. Cada tema conserva su reparto y su vigencia.</p>
         {selected && <p className={styles.auditLine}>Último guardado: {selected.updated_at} por {selected.updated_by}.</p>}
-        {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={!loaded || saving || !changed || !draft.label.trim() || errors.length > 0}><FilePenLine size={16} />{saving ? "Guardando..." : "Guardar contrato"}</button></div>}
+        {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={!loaded || saving || !changed || !draft.label.trim() || errors.length > 0}><FilePenLine size={16} />{saving ? "Guardando..." : onUse ? "Guardar contrato y usar en el tema" : "Guardar contrato"}</button></div>}
       </form>
     </div>
   </section>;

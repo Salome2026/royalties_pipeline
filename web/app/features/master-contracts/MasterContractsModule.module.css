@@ -561,3 +561,9 @@
   .contractToolsPanel { padding: 12px; }
 }
 @media (max-width: 700px) { .identityLine { grid-template-columns: 1fr; } .identityLine > div { border-left: 0; padding-left: 0; } }
+.changeNotice { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px; border:1px solid rgba(164,188,199,.27); border-radius:10px; background:var(--contract-control); margin:16px 0; }
+.changeNotice > div { flex:1 1 320px; }
+.changeNotice p { margin:6px 0 0; color:#a9bec4; font-size:13px; line-height:1.5; }
+.inlineContractForm { width:100%; min-width:0; }
+.newAgreementForm { padding:20px; border:1px solid rgba(164,188,199,.27); border-radius:10px; margin-top:16px; display:grid; gap:12px; }
+.newAgreementForm .conditionField input { width:100%; min-width:0; min-height:39px; padding:8px 11px; border:1px solid rgba(164,188,199,.27); border-radius:6px; background:var(--contract-control); color:#edf4f5; font:inherit; color-scheme:dark; }

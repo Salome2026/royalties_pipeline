@@ -65,7 +65,7 @@ class DistributionContractTests(unittest.TestCase):
     def test_duplicate_edit_and_invalid_number_are_rejected(self):
         self.save()
         second = self.save({**self.terms, "sublabel": "Pop"})
-        with self.assertRaisesRegex(ValueError, "subsello diferente"):
+        with self.assertRaisesRegex(ValueError, "variante diferente"):
             self.save(number=second["number"], version=1)
         with self.assertRaisesRegex(ValueError, "cambió"):
             self.save({**self.terms, "label": "Otro"}, number=20000, version=0)

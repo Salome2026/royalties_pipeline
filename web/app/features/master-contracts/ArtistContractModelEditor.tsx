@@ -22,11 +22,12 @@ function fromModel(model: ArtistContractModel): Draft {
   return { ...structuredClone(model), name: model.sublabel };
 }
 
-export function ArtistContractModelEditor({ model, initialArtist, canEdit, onMessage, onSaved, onDirtyChange, onSavingChange }: {
+export function ArtistContractModelEditor({ model, initialArtist, canEdit, onMessage, onSaved, onDirtyChange, onSavingChange, saveLabel }: {
   model?: ArtistContractModel; initialArtist?: string; canEdit: boolean;
   onMessage: (message: { type: "ok" | "error"; text: string } | null) => void;
   onSaved: (model: ArtistContractModel) => void;
   onDirtyChange: (changed: boolean) => void; onSavingChange: (saving: boolean) => void;
+  saveLabel?: string;
 }) {
   const [draft, setDraft] = useState(() => model ? fromModel(model) : blank(initialArtist));
   const [saving, setSaving] = useState(false);
@@ -72,6 +73,6 @@ export function ArtistContractModelEditor({ model, initialArtist, canEdit, onMes
     <label className={styles.notesLabel}>Notas<textarea disabled={!canEdit || saving} maxLength={3000} value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
     {preview && <div className={styles.previewRows}>{preview.map(row => <div key={beneficiaryKey(row.artist)}><span>{row.artist}</span><strong>{row.percent.toLocaleString("es-AR", { maximumFractionDigits: 4 })}%</strong></div>)}</div>}
     {changed && errors.map(error => <p key={error} className={styles.warning}>{error}</p>)}
-    {canEdit && <button className={styles.primaryButton} type="submit" disabled={saving || !changed || errors.length > 0}>{saving ? "Guardando…" : "Guardar contrato de artista"}</button>}
+    {canEdit && <button className={styles.primaryButton} type="submit" disabled={saving || !changed || errors.length > 0}>{saving ? "Guardando…" : saveLabel || "Guardar contrato de artista"}</button>}
   </form>;
 }
