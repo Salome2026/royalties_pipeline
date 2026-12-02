@@ -6,8 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Disc3, FilePenLine, Link2, RefreshCw, Search, X } from "lucide-react";
 import styles from "./MasterContractsModule.module.css";
 import { DistributionContractsPanel } from "./DistributionContractsPanel";
-import { DistributionContractPicker } from "./DistributionContractPicker";
-import { ArtistContractModelPicker } from "./ArtistContractModelPicker";
+import { AgreementContractTools } from "./AgreementContractTools";
 import type { ArtistContractModel } from "./artistContractModelLogic";
 import type { DistributionContract } from "./distributionContractLogic";
 import { ArtistContractsPanel, artistBeneficiaries, type ArtistContract } from "./ArtistContractsPanel";
@@ -207,7 +206,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
       loaded.associated_income_groups ??= [];
       setDetail(loaded);
       setDraft(structuredClone(loaded.split));
-      setOpenAgreementId(null);
+      setOpenAgreementId(visibleAgreements(loaded.split.agreements, loaded.split, loaded.first_statement_date)[0]?.id || null);
       setClosed(loaded.closed);
       setAssociationValidation({ loading: true, pending: 0, error: "" });
     } catch (error) {
@@ -348,7 +347,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
   if (detail && draft && allocation) {
     const artistOptions = [...new Set([...detail.artist_suggestions.artists, ...detail.artist_contracts.map((item) => item.artist_name)])];
     return (
-      <section className={styles.workspace}>
+      <section className={`${styles.workspace} ${styles.contractSheet}`}>
         <header className={styles.detailHeader}>
           <button type="button" className={styles.iconButton} title="Volver al catálogo" aria-label="Volver al catálogo" onClick={returnToList}><ArrowLeft size={19} /></button>
           <div className={styles.heading}>
@@ -357,7 +356,6 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
             <p>{detail.artist_suggestions.artists.join(", ") || "Participantes por confirmar"}</p>
           </div>
           <span className={`${styles.status} ${closed && !associationValidation.pending ? styles.closed : styles.open}`}>{associationValidation.pending ? "Revisión pendiente" : closed ? "Cerrado" : "Abierto"}</span>
-          {canEditCurrent && !openAgreementId && dirty && <button type="button" className={styles.secondaryButton} disabled={saving || errors.length > 0} onClick={() => void save()}><FilePenLine size={16} />{saving ? "Guardando..." : "Guardar"}</button>}
         </header>
         {detail.artist_model_proposal && !detail.version && <p className={styles.fieldHint} role="status">{detail.artist_model_proposal.message}</p>}
         <div className={styles.identityLine}>
@@ -373,9 +371,11 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
           onValidationChange={setAssociationValidation} />
         {!wml && closed && (detail.association_review_pending || dirty) && canEditCurrent && <button type="button" className={styles.primaryButton} disabled={saving || associationsIncomplete || errors.length > 0} onClick={() => void save(closed, true)}>Finalizar revisión de asociaciones</button>}
 
-        <div className={styles.detailColumns}>
+        <div className={styles.contractSheetBody}>
           <div className={styles.formColumn}>
+            {errors.length > 0 && <div className={styles.validationErrors} role="alert">{errors.map((error) => <p key={error}>{error}</p>)}</div>}
             <MasterAgreementsEditor
+              songLayout
               showConditions={!wml}
               agreements={agreements}
               fallbackAllocation={draft}
@@ -385,27 +385,23 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
               openId={openAgreementId}
               onOpenChange={setOpenAgreementId}
               onChange={(next) => updateDraft({ agreements: next })}
-            />
-            {errors.length > 0 && <div className={styles.validationErrors} role="alert">{errors.map((error) => <p key={error}>{error}</p>)}</div>}
-
-            {openAgreementId && <>
-              {!wml && activeAgreement && <ArtistContractModelPicker agreement={activeAgreement} allocation={allocation}
+              renderContractTools={!wml ? agreement => <AgreementContractTools key={agreement.id} agreement={agreement} allocation={allocation}
                 models={detail.artist_contract_templates || []} catalogArtists={detail.artist_suggestions.artists} canEdit={canEditCurrent}
-                onChange={next => updateDraft({ has_contract: true,
+                contracts={detail.distribution_contracts || []}
+                onArtistChange={next => updateDraft({ has_contract: true,
                   agreement_confirmed: !!repartition(next, agreementAllocation(next, draft)),
-                  agreements: agreements.map(item => item.id === next.id ? next : item) })} />}
-              {(activeAgreement?.allocation_model === "pools" || (activeAgreement?.commercialization === "master" && activeAgreement.contract_kind !== "project")) && contractFor(allocation.principal) && <div className={styles.contractReference}>
+                  agreements: agreements.map(item => item.id === next.id ? next : item) })}
+                onDistributionChange={next => updateDraft({ has_contract: true, agreements: agreements.map(item => item.id === next.id ? next : item) })}
+                legacyArtist={(agreement.allocation_model === "pools" || (agreement.commercialization === "master" && agreement.contract_kind !== "project")) && contractFor(allocation.principal) ? <div className={styles.contractReference}>
                 <span>Contrato de {contractFor(allocation.principal)?.artist_name}: {artistBeneficiaries(contractFor(allocation.principal)!).map((item) => `${item.name}: ${percent(item.percent || 0)}%`).join(" · ")}</span>
                 {canEditCurrent && <button type="button" className={styles.secondaryButton} onClick={() => applyPrincipalContract(contractFor(allocation.principal)!)}>Usar propuesta</button>}
-              </div>}
-              {!wml && activeAgreement?.commercialization === "distribution" && <DistributionContractPicker key={activeAgreement.id}
-                agreement={activeAgreement} allocation={allocation} contracts={detail.distribution_contracts || []} canEdit={canEditCurrent}
-                onChange={(next) => updateDraft({ has_contract: true, agreements: agreements.map((item) => item.id === next.id ? next : item) })} />}
-              {activeAgreement && <PoolsAllocationEditor agreement={activeAgreement} allocation={allocation} canEdit={canEditCurrent}
+              </div> : null} /> : undefined}
+              renderContent={agreement => <>
+              <PoolsAllocationEditor agreement={agreement} allocation={allocation} canEdit={canEditCurrent}
                 distributionRecipientsSupported={detail.distribution_recipients_supported === true}
                 artistOptions={artistOptions} artistContracts={detail.artist_contracts} onEditArtist={setEditingArtist}
                 artistModels={detail.artist_contract_links_supported ? detail.artist_contract_templates : []}
-                onChange={(next) => updateDraft({ agreements: agreements.map((item) => item.id === next.id ? next : item) })} />}
+                onChange={(next) => updateDraft({ agreements: agreements.map((item) => item.id === next.id ? next : item) })} />
               <div className={styles.totalsGrid}>
                 {!(activeAgreement?.commercialization === "master" && activeAgreement.contract_kind !== "project") && <>
                 <div><span>{activeAgreement?.allocation_model === "pools" && activeAgreement.commercialization === "distribution" ? "Total comercialización" : "Total master"}</span><strong>{percent(totals.master)}%</strong></div>
@@ -413,15 +409,30 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
                 </>}
                 <div className={Math.abs(totals.general - 100) < .0001 ? styles.totalOk : totals.general > 100 ? styles.totalError : styles.totalPending}><span>Total general</span><strong>{percent(totals.general)}%</strong><small>{Math.abs(totals.general - 100) < .0001 ? "Cuadra" : totals.general < 100 ? `Faltan ${percent(100 - totals.general)} puntos` : `Excede ${percent(totals.general - 100)} puntos`}</small></div>
               </div>
+              <details className={styles.inlineRepartition}>
+                <summary>Ver reparto final</summary>
+                {(() => {
+                  const shares = repartition(agreement, allocation);
+                  return shares ? <div className={styles.previewRows}>
+                    {shares.map(item => <div key={artistKey(item.artist)}><span>{item.artist}</span><strong>{percent(item.percent)}%</strong>
+                      <details className={styles.previewOrigins}><summary>Ver cómo se calcula</summary>{item.origins.map((origin, position) => <p key={position}>{origin.label}: {percent(origin.percent)}% del total</p>)}</details>
+                    </div>)}
+                    <div className={styles.previewTotal}><span>Total del reparto</span><strong>{percent(shares.reduce((sum, item) => sum + item.percent, 0))}%</strong></div>
+                  </div> : <p className={styles.fieldHint}>Completá los participantes y un reparto que sume 100% para ver los porcentajes finales.</p>;
+                })()}
+              </details>
+              </>}
+            />
 
-            <section className={styles.band}>
-              <div className={styles.sectionHeading}><h2>Estado y seguimiento</h2></div>
+            <section className={styles.contractSheetFooter}>
               <label className={styles.checkboxLine}>
                 <input type="checkbox" disabled={!canEditCurrent} checked={draft.agreement_confirmed} onChange={(event) => updateDraft({ agreement_confirmed: event.target.checked })} />
                 <span>Acuerdo y porcentajes confirmados</span>
               </label>
-              <label className={styles.notesLabel}>Notas del acuerdo<textarea disabled={!canEditCurrent} rows={3} value={draft.notes} onChange={(event) => updateDraft({ notes: event.target.value })} /></label>
-              <p className={styles.fieldHint}>Los repartos cerrados se usan automáticamente en dashboards y reportes contractuales.</p>
+              <details className={styles.agreementName}><summary>Notas del tema</summary><label className={styles.notesLabel}>Notas del acuerdo<textarea disabled={!canEditCurrent} rows={3} value={draft.notes} onChange={(event) => updateDraft({ notes: event.target.value })} /></label></details>
+              <p className={styles.sheetPending} role="status">{associationValidation.loading ? "Verificando códigos asociados..." : associationValidation.error || (associationValidation.pending ? `${associationValidation.pending} códigos por validar.`
+                : agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft))) ? "Falta completar las vigencias o las participaciones de los acuerdos."
+                : !draft.agreement_confirmed ? "Falta confirmar el acuerdo y los porcentajes." : closed ? "Reparto cerrado." : "Reparto completo y códigos validados. Podés cerrar la ficha.")}</p>
               {detail.updated_at && <p className={styles.auditLine}>Último guardado: {detail.updated_at} por {detail.updated_by || "-"}.</p>}
               <div className={styles.actions}>
                 {canEditCurrent && <button type="button" className={styles.secondaryButton} disabled={saving || errors.length > 0 || (!dirty && detail.version > 0)} onClick={() => void save()}><FilePenLine size={16} />{saving ? "Guardando..." : "Guardar"}</button>}
@@ -429,35 +440,16 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
                   || agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft)))))} onClick={() => void save(!closed)}><Check size={16} />{closed ? "Reabrir" : "Cerrar reparto"}</button>}
               </div>
             </section>
-            </>}
           </div>
 
-          <aside className={styles.previewColumn}>
-            <section className={styles.previewBand}>
-              <div className={styles.sectionHeading}><h2>Reparto</h2></div>
-              {(activeAgreement ? [activeAgreement] : agreements).map((agreement) => {
-                const shares = repartition(agreement, agreementAllocation(agreement, draft));
-                return <details className={styles.repartitionAgreement} key={agreement.id} open>
-                  <summary>{agreement.label || "Contrato"}<ChevronDown size={14} /></summary>
-                  <div className={styles.periodBase}><small>{agreement.effective_from || "Desde sin definir"} a {agreement.effective_until || "Actual"}</small></div>
-                  {shares ? <div className={styles.previewRows}>
-                    {shares.map((item) => <div key={artistKey(item.artist)}><span>{item.artist}</span><strong>{percent(item.percent)}%</strong>
-                      <details className={styles.previewOrigins}><summary>Ver cómo se calcula</summary>{item.origins.map((origin, position) => <p key={position}>{origin.label}: {percent(origin.percent)}% del total</p>)}</details>
-                    </div>)}
-                    <div className={styles.previewTotal}><span>Total del reparto</span><strong>{percent(shares.reduce((sum, item) => sum + item.percent, 0))}%</strong></div>
-                  </div> : <p className={styles.previewEmpty}>Completá los participantes y un reparto que sume 100% para ver los porcentajes finales.</p>}
-                </details>;
-              })}
-            </section>
-            <section className={styles.evidenceBand}>
-              <div className={styles.sectionHeading}><h2>Participantes sugeridos</h2></div>
+            <details className={styles.evidenceBand}>
+              <summary>Participantes informados en el catálogo</summary>
               <p>{detail.artist_suggestions.artists.join(", ") || "Sin nombres detectados"}</p>
               {detail.artist_suggestions.warnings.map((warning) => <p className={styles.warning} key={warning}>{warning}</p>)}
               <details><summary>Ver campos de origen</summary>
                 {detail.artist_suggestions.evidence.map((item, index) => <div className={styles.evidenceRow} key={index}><strong>{item.source} · {item.field}{item.used === false ? " (contexto)" : ""}</strong><span>{item.raw}</span></div>)}
               </details>
-            </section>
-          </aside>
+            </details>
         </div>
         {leaveForDashboard && <div className={styles.modalBackdrop}>
           <div className={styles.leaveDialog} role="dialog" aria-modal="true" aria-labelledby="leave-contract-title">

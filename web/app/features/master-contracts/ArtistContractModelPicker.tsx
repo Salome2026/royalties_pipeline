@@ -16,7 +16,7 @@ export function ArtistContractModelPicker({ agreement, allocation, models, catal
   const selected = available.find(model => model.number === Number(number));
   if (!available.length && !agreement.contract_number) return null;
   return <div className={styles.band}>
-    <label className={styles.conditionField}>Contrato del artista para completar esta ficha<select value={number} disabled={!canEdit} onChange={event => setNumber(event.target.value)}>
+    <label className={styles.conditionField}>Contrato de artista<select value={number} disabled={!canEdit} onChange={event => setNumber(event.target.value)}>
       <option value="">Elegir contrato de artista</option>
       {available.map(model => <option key={model.number} value={model.number}>{model.number} · {model.artist_name} · {model.sublabel}</option>)}
     </select></label>

@@ -79,8 +79,9 @@ assert.ok(url && output, "Provide Playwright module, local app URL and evidence 
     await page.getByRole("heading", { name: "Contrato nro. 10011", exact: true }).waitFor();
     await page.getByRole("button", { name: "Volver a contratos", exact: true }).click();
     await page.getByRole("button", { name: "Tema de prueba", exact: true }).click();
-    await page.getByRole("button", { name: /Contrato principal.*Por definir/ }).click();
     await page.getByRole("combobox", { name: "Comercialización", exact: true }).selectOption("distribution");
+    await page.getByRole("button", { name: "Usar contrato guardado", exact: true }).click();
+    await page.getByRole("combobox", { name: "Tipo de contrato guardado", exact: true }).selectOption("distribution");
     await page.getByRole("combobox", { name: "Contrato existente", exact: true }).selectOption("10010");
     await page.getByRole("button", { name: "Aplicar contrato", exact: true }).click();
     assert.equal(await page.getByRole("spinbutton", { name: "Bolsa master porcentaje" }).inputValue(), "30");

@@ -4,13 +4,16 @@ import { useEffect, useState } from "react";
 import type { SourceAccount } from "./contractLogic";
 import type { ContractConditions } from "./distributionContractLogic";
 import styles from "./MasterContractsModule.module.css";
+import { agreementScopeLabel } from "./agreementPresentation";
 
-export function ContractConditionsEditor({ value, onChange, disabled = false, catalogConditions = false }: {
+export function ContractConditionsEditor({ value, onChange, disabled = false, catalogConditions = false, compact = false }: {
   value: ContractConditions;
   onChange: (patch: Partial<ContractConditions>) => void;
   disabled?: boolean;
   catalogConditions?: boolean;
+  compact?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [options, setOptions] = useState<SourceAccount[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -31,7 +34,10 @@ export function ContractConditionsEditor({ value, onChange, disabled = false, ca
     onChange({ source_accounts: checked ? [...(pairs || []), pair]
       : (pairs || []).filter(option => option.source !== pair.source || option.account !== pair.account) });
   }
-  return <div className={styles.band}>
+  return <div className={compact ? styles.compactConditions : styles.band}>
+    {compact && <div className={styles.scopeSummary}><span>Ingresos: <strong>{agreementScopeLabel(value)}</strong></span>
+      <button type="button" className={styles.textAction} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "Ocultar alcance" : "Cambiar alcance"}</button></div>}
+    {(!compact || expanded) && <>
     <label className={styles.conditionField}>Ingresos alcanzados<select disabled={disabled} value={pairs ? "selected" : "all"}
       onChange={event => onChange({ source_accounts: event.target.value === "all" ? null : [] })}>
       <option value="all">Todas las distribuidoras y cuentas</option>
@@ -47,6 +53,7 @@ export function ContractConditionsEditor({ value, onChange, disabled = false, ca
       {!pairs.length && <p className={styles.warning}>Seleccioná al menos una distribuidora/cuenta.</p>}
       {error && <p className={styles.warning}>{error}</p>}
     </div>}
+    </>}
     {catalogConditions && <details>
       <summary>Condiciones de lanzamiento del catálogo</summary>
       <div className={styles.agreementFields}>

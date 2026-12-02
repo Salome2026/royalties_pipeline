@@ -97,8 +97,9 @@ const url = process.argv[3], output = process.argv[4];
     await page.getByRole('button', { name: 'Volver al catálogo', exact: true }).click();
     async function apply(title) {
       await page.getByRole('button', { name: title, exact: true }).click();
-      await page.getByRole('button', { name: /Contrato principal.*Por definir/ }).click();
-      await page.getByRole('combobox', { name: 'Contrato del artista para completar esta ficha' }).selectOption('10016');
+      await page.getByRole('button', { name: 'Usar contrato guardado', exact: true }).click();
+      await page.getByRole('combobox', { name: 'Tipo de contrato guardado', exact: true }).selectOption('artist');
+      await page.getByRole('combobox', { name: 'Contrato de artista', exact: true }).selectOption('10016');
       await page.getByRole('button', { name: 'Aplicar contrato del artista', exact: true }).click();
     }
     await apply('Solo');
@@ -132,7 +133,6 @@ const url = process.argv[3], output = process.argv[4];
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole('button', { name: 'Volver al catálogo', exact: true }).click();
     await page.getByRole('button', { name: 'Otro master', exact: true }).click();
-    await page.getByRole('button', { name: /Contrato principal.*Master/ }).click();
     await page.getByRole('combobox', { name: 'Tratamiento', exact: true }).nth(1).selectOption('artist_contract');
     await page.getByRole('button', { name: 'Aplicar a esta participación', exact: true }).click();
     await page.getByRole('button', { name: 'Guardar', exact: true }).click();
@@ -176,7 +176,6 @@ const url = process.argv[3], output = process.argv[4];
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole('button', { name: 'Volver a repartos por ISRC', exact: true }).click();
     await page.getByRole('button', { name: 'Otro master', exact: true }).click();
-    await page.getByRole('button', { name: /Contrato principal.*Master/ }).click();
     await page.getByRole('button', { name: 'Contrato de Gusty DJ', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Contrato de Gusty DJ', exact: true });
     await dialog.getByRole('heading', { name: 'Contrato 10016 · Gusty DJ', exact: true }).waitFor();

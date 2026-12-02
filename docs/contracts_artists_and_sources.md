@@ -14,6 +14,27 @@ de los contratos numerados. No se migran ni reescriben contratos existentes.
 Los nombres físicos históricos de las tablas se conservan; `template_type`
 ausente significa distribución y `artist` identifica un modelo con dos bolsas.
 
+## Organización de la ficha (02/12/2026)
+
+La ficha abre el primer acuerdo para permitir la carga manual directa. Cada
+acuerdo contiene su comercialización, referencia contractual, vigencias, alcance,
+reparto, participantes y vista del reparto final. Los encabezados muestran las
+cuentas alcanzadas, número y vigencia; son etiquetas de presentación y no
+reescriben los nombres guardados ni establecen prioridades entre acuerdos.
+
+Contrato aplicado muestra el número y versión guardados o Carga manual.
+Cambiar contrato aplicado / Usar contrato guardado despliega las ayudas de
+distribución o artista. Aplicar conserva la lógica existente de cada ayuda y
+prepara el borrador del acuerdo seleccionado; Guardar sigue siendo la escritura
+explícita. Las condiciones de lanzamiento se comprueban como antes.
+Los contratos internos de cada participación permanecen junto a esa participación.
+
+Los códigos conservan un resumen compacto y su revisión desplegable, con las
+mismas decisiones y reglas de validación. Confirmación, notas y guardado son de
+la ficha completa y permanecen accesibles aunque se cierren los desplegables.
+Agregar otro acuerdo mantiene la copia y propuesta de vigencia existentes.
+La reorganización no modifica cálculos, payloads, tablas ni contratos guardados.
+
 ## Biblioteca única de artistas
 
 Contratos de artistas muestra en un mismo listado los contratos por beneficiarios

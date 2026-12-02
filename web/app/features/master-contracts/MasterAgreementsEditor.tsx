@@ -1,9 +1,11 @@
 "use client";
 
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import type { ReactNode } from "react";
 import styles from "./MasterContractsModule.module.css";
 import { agreementAllocation, nextAgreementStart, periodBoundary, poolAgreement, type Allocation, type MasterAgreement } from "./contractLogic";
 import { ContractConditionsEditor } from "./ContractConditionsEditor";
+import { agreementHeading, agreementSummary } from "./agreementPresentation";
 export type { MasterAgreement } from "./contractLogic";
 
 export type MasterOwner = { name: string; percent: number | null };
@@ -35,7 +37,7 @@ export function visibleAgreements(agreements: MasterAgreement[] | undefined, spl
   }];
 }
 
-export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit, artistOptions, firstStatementDate, openId, onOpenChange, onChange, canAdd = true, showConditions = true }: {
+export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit, artistOptions, firstStatementDate, openId, onOpenChange, onChange, canAdd = true, showConditions = true, songLayout = false, renderContractTools, renderContent }: {
   agreements: MasterAgreement[];
   fallbackAllocation: Allocation;
   canEdit: boolean;
@@ -46,6 +48,9 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
   onChange: (agreements: MasterAgreement[]) => void;
   canAdd?: boolean;
   showConditions?: boolean;
+  songLayout?: boolean;
+  renderContractTools?: (agreement: MasterAgreement) => ReactNode;
+  renderContent?: (agreement: MasterAgreement) => ReactNode;
 }) {
 
   function update(index: number, patch: Partial<MasterAgreement>) {
@@ -72,28 +77,31 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
   const ownerOptions = [...new Set(["Indyana", "Mawz", ...artistOptions])];
 
   return (
-    <section className={styles.band}>
+    <section className={songLayout ? styles.songAgreements : styles.band}>
       <div className={styles.agreementList}>
         {agreements.map((agreement, index) => {
           const open = agreement.id === openId;
           const ownerTotal = agreement.owners.reduce((sum, owner) => sum + (owner.percent || 0), 0);
-          return <div className={styles.agreementItem} key={agreement.id}>
+          const heading = songLayout ? agreementHeading(agreement, index, agreements.length) : agreement.label || (index === 0 ? "Contrato principal" : `Contrato ${index + 1}`);
+          return <section className={`${styles.agreementItem} ${songLayout ? styles.songAgreement : ""} ${open && songLayout ? styles.songAgreementOpen : ""}`} key={agreement.id} aria-label={heading}>
             <div className={styles.agreementRow}>
-              <button type="button" className={styles.agreementToggle} aria-expanded={open} onClick={() => onOpenChange(open ? null : agreement.id)}>
+              <button type="button" className={styles.agreementToggle} aria-expanded={open} aria-controls={`agreement-${agreement.id}`} onClick={() => onOpenChange(open ? null : agreement.id)}>
                 <ChevronDown size={17} className={open ? styles.chevronOpen : ""} />
-                <strong>{agreement.label || (index === 0 ? "Contrato principal" : `Contrato ${index + 1}`)}</strong>
-                <span>{agreement.commercialization === "master" ? "Master" : agreement.commercialization === "distribution" ? "Distribución" : "Por definir"}</span>
+                {songLayout ? <div className={styles.agreementHeading}><strong>{heading}</strong><small>{agreementSummary(agreement)}</small></div> : <>
+                  <strong>{heading}</strong>
+                  <span>{agreement.commercialization === "master" ? "Master" : agreement.commercialization === "distribution" ? "Distribución" : "Por definir"}</span>
+                </>}
               </button>
-              {canEdit && canAdd && index === 0 && <button type="button" className={styles.iconButton} title="Agregar contrato" aria-label="Agregar contrato" disabled={agreements.length >= 20} onClick={addAgreement}><Plus size={18} /></button>}
+              {canEdit && canAdd && index === 0 && !songLayout && <button type="button" className={styles.iconButton} title="Agregar contrato" aria-label="Agregar contrato" disabled={agreements.length >= 20} onClick={addAgreement}><Plus size={18} /></button>}
               {canEdit && index > 0 && <button type="button" className={styles.iconButton} title={`Quitar ${agreement.label}`} aria-label={`Quitar ${agreement.label}`} onClick={() => {
                 if (!window.confirm(`¿Quitar ${agreement.label}?`)) return;
                 onChange(agreements.filter((_, position) => position !== index));
                 if (open) onOpenChange(null);
               }}><Trash2 size={16} /></button>}
             </div>
-            {open && <div className={styles.agreementBody}>
-              <div className={styles.agreementFields}>
-                {index > 0 && <label>Nombre del contrato<input disabled={!canEdit} maxLength={120} value={agreement.label} onChange={(event) => update(index, { label: event.target.value })} /></label>}
+            {open && <div className={styles.agreementBody} id={`agreement-${agreement.id}`}>
+              <div className={`${styles.agreementFields} ${songLayout ? styles.songAgreementFields : ""}`}>
+                {index > 0 && !songLayout && <label>Nombre del contrato<input disabled={!canEdit} maxLength={120} value={agreement.label} onChange={(event) => update(index, { label: event.target.value })} /></label>}
                 <label>Comercialización
                   <select disabled={!canEdit} value={agreement.commercialization} onChange={(event) => {
                     const commercialization = event.target.value as MasterAgreement["commercialization"];
@@ -114,6 +122,7 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
                     <option value="master">Master</option>
                   </select>
                 </label>
+                {renderContractTools?.(agreement)}
                 <label>Vigente desde
                   <input type="date" disabled={!canEdit} value={periodBoundary(agreement.effective_from) || ""} onInput={(event) => update(index, { effective_from: event.currentTarget.value || null })} />
                 </label>
@@ -122,8 +131,9 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
                   {!agreement.effective_until && <span className={styles.fieldHint}>Actual</span>}
                 </label>
               </div>
-              {showConditions && <ContractConditionsEditor value={agreement} onChange={patch => update(index, patch)} disabled={!canEdit} />}
-              {index === 0 && firstStatementDate && <p className={styles.fieldHint}>Primer statement registrado: {firstStatementDate}</p>}
+              {showConditions && <ContractConditionsEditor value={agreement} onChange={patch => update(index, patch)} disabled={!canEdit} compact={songLayout} />}
+              {index === 0 && firstStatementDate && !songLayout && <p className={styles.fieldHint}>Primer statement registrado: {firstStatementDate}</p>}
+              {songLayout && index > 0 && <details className={styles.agreementName}><summary>Nombre interno del acuerdo</summary><label className={styles.conditionField}>Nombre del contrato<input disabled={!canEdit} maxLength={120} value={agreement.label} onChange={event => update(index, { label: event.target.value })} /></label></details>}
               {agreement.commercialization === "master" && agreement.contract_kind === "project" && agreement.allocation_model !== "pools" && <div className={styles.ownerSection}>
                 <div className={styles.sectionHeading}><h3>Titulares del master</h3><span>Total master {ownerTotal.toLocaleString("es-AR", { maximumFractionDigits: 2 })}%</span></div>
                 {agreement.owners.map((owner, ownerIndex) => <div className={styles.ownerRow} key={ownerIndex}>
@@ -134,10 +144,12 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
                 <datalist id={`master-owner-options-${agreement.id}`}>{ownerOptions.map((name) => <option key={name} value={name} />)}</datalist>
                 {canEdit && <button type="button" className={styles.addButton} disabled={agreement.owners.length >= 12} onClick={() => update(index, { owners: [...agreement.owners, { name: "", percent: null }] })}><Plus size={16} /> Agregar titular</button>}
               </div>}
+              {renderContent?.(agreement)}
             </div>}
-          </div>;
+          </section>;
         })}
       </div>
+      {songLayout && canEdit && canAdd && <button type="button" className={styles.textAction} disabled={agreements.length >= 20} onClick={addAgreement}><Plus size={16} />Agregar otro acuerdo</button>}
     </section>
   );
 }

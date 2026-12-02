@@ -507,4 +507,57 @@
 .identityLine { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .table th:nth-child(4), .table td:nth-child(4) { text-align: left; }
 .table.selectTable th:nth-child(5) { text-align: left; }
+.contractSheet { max-width: 1060px; margin-inline: auto; }
+.contractSheetBody { display: grid; gap: 16px; min-width: 0; }
+.songAgreements { margin: 0; padding: 0; }
+.songAgreements .agreementList { display: grid; gap: 14px; border-top: 0; }
+.songAgreement { min-width: 0; border: 1px solid rgba(164, 188, 199, .25); border-radius: 9px; overflow: hidden; }
+.songAgreementOpen { border-color: rgba(101, 217, 200, .6); }
+.songAgreement .agreementRow { padding-inline: 13px; }
+.songAgreement .agreementToggle { min-height: 71px; padding-block: 13px; justify-content: flex-start; }
+.songAgreementOpen > .agreementRow { background: rgba(36, 123, 111, .13); }
+.agreementHeading { display: grid; gap: 5px; min-width: 0; }
+.agreementHeading small { color: #a9bec4; font-size: .75rem; overflow-wrap: anywhere; }
+.songAgreement .agreementBody { padding: 20px; }
+.songAgreement .songAgreementFields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 17px 20px; }
+.songAgreement .band { padding-block: 19px; }
+.contractTools { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.contractToolsLabel { color: #bad0d3; font-size: .72rem; font-weight: 700; }
+.appliedContractLine { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 39px; color: #edf4f5; font-size: .82rem; }
+.appliedContractLine strong { font-weight: 550; }
+.textAction { display: inline-flex; justify-content: flex-start; align-items: center; gap: 7px; width: auto; max-width: 100%; min-height: 32px; margin: 0; padding: 5px 0; border: 0; border-radius: 3px; background: transparent; color: #95dace; font: inherit; font-size: .75rem; text-align: left; box-shadow: none; transform: none; }
+.textAction:hover:not(:disabled) { background: transparent; color: #c3fff0; transform: none; }
+.textAction:focus-visible { outline: 2px solid #65d9c8; outline-offset: 3px; }
+.textAction:disabled { cursor: not-allowed; opacity: .45; }
+.songAgreements > .textAction { margin-top: 12px; }
+.contractTools:has(.contractToolsPanel) { grid-column: 1 / -1; }
+.contractToolsPanel { padding: 15px; border: 1px solid rgba(164, 188, 199, .22); border-radius: 7px; background: rgba(22, 51, 45, .18); }
+.contractToolsPanel .band { margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid rgba(164, 188, 199, .17); }
+.contractToolsPanel .contractReference { margin: 12px 0 0; }
+.contractToolsPanel .sectionHeading { margin-bottom: 10px; }
+.contractToolsPanel .sectionHeading h2 { font-size: .85rem; }
+.compactConditions { margin-top: 15px; }
+.scopeSummary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; color: #a9bec4; font-size: .76rem; }
+.scopeSummary > span { min-width: 0; overflow-wrap: anywhere; }
+.scopeSummary strong { color: #d7ebe9; font-weight: 500; }
+.compactConditions > .conditionField { margin-top: 12px; }
+.agreementName { margin-top: 13px; color: #a9bec4; font-size: .75rem; }
+.agreementName > summary, .inlineRepartition > summary, .evidenceBand > summary { cursor: pointer; color: #95dace; }
+.agreementName .conditionField, .agreementName .notesLabel { margin-top: 12px; }
+.agreementName .conditionField input { width: 100%; min-width: 0; min-height: 39px; padding: 8px 11px; border: 1px solid rgba(164, 188, 199, .27); border-radius: 6px; background: var(--contract-control); color: #edf4f5; font: inherit; }
+.inlineRepartition { margin-top: 14px; color: #a9bec4; font-size: .76rem; }
+.inlineRepartition .previewRows > div { grid-template-columns: minmax(0, 1fr) auto; }
+.inlineRepartition .previewOrigins { grid-column: 1 / -1; }
+.contractSheetFooter { margin-top: 22px; padding: 20px 0 8px; border-top: 1px solid rgba(164, 188, 199, .2); }
+.sheetPending { margin: 17px 0 0; color: #f2c989; font-size: .77rem; line-height: 1.5; }
+.contractSheetBody > .evidenceBand { border-top: 1px solid rgba(164, 188, 199, .17); padding-top: 16px; font-size: .77rem; }
+.contractSheetBody > .evidenceBand > p { margin-top: 12px; }
+@media (max-width: 720px) {
+  .songAgreement .songAgreementFields { grid-template-columns: 1fr; }
+  .songAgreement .agreementBody { padding: 15px 12px; }
+  .songAgreement .agreementRow { padding-inline: 9px; }
+  .songAgreement .agreementToggle { align-items: flex-start; }
+  .songAgreement .agreementToggle > svg { margin-top: 3px; }
+  .contractToolsPanel { padding: 12px; }
+}
 @media (max-width: 700px) { .identityLine { grid-template-columns: 1fr; } .identityLine > div { border-left: 0; padding-left: 0; } }
