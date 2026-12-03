@@ -51,6 +51,12 @@ def income(amount, source="onerpm", account="gusty_dj", month="2026-06"):
 
 
 class SourceModelTests(unittest.TestCase):
+    def test_new_fiche_does_not_infer_contractual_start_from_first_isrc_statement(self):
+        proposed = suggested_split(['Gusty DJ'], first_statement_date='2025-12-01')
+        self.assertIsNone(proposed['effective_from'])
+        self.assertIsNone(proposed['agreements'][0]['effective_from'])
+        self.assertFalse(proposed['agreements'][0].get('effective_from_history', False))
+
     def test_explicit_history_covers_earlier_income_and_keeps_accounts_and_end_date(self):
         one, fuga = distribution(ONE, 0, 10014), distribution(FUGA, 20, 10015)
         for agreement in [one, fuga]:

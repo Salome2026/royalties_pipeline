@@ -136,6 +136,8 @@ validación de superposiciones. Sin fecha y sin esta elección el inicio sigue
 pendiente. Los registros anteriores conservan exactamente su comportamiento.
 El corte de lanzamiento de una obra clasifica el contrato que le corresponde;
 no es el comienzo del historial de ingresos cubierto por ese contrato.
+Las fichas nuevas dejan esa elección pendiente: el primer statement sigue
+visible como evidencia, pero ya no se copia como inicio contractual propuesto.
 
 Cada acuerdo puede alcanzar todas las distribuidoras/cuentas, como antes,
 o pares explícitos `source`/`account`. La ausencia de `source_accounts`
