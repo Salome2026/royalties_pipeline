@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import styles from "./MasterContractsModule.module.css";
 import { agreementAllocation, nextAgreementStart, periodBoundary, poolAgreement, type Allocation, type MasterAgreement } from "./contractLogic";
 import { ContractConditionsEditor } from "./ContractConditionsEditor";
@@ -62,6 +62,17 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
   const [newAccounts, setNewAccounts] = useState<SourceAccount[] | null>([]);
   const [copyTerms, setCopyTerms] = useState(false);
   const [addError, setAddError] = useState("");
+  const openingToggle = useRef<HTMLButtonElement | null>(null);
+
+  useLayoutEffect(() => {
+    const toggle = openingToggle.current;
+    openingToggle.current = null;
+    // Collapsing the previous agreement moves this header above the viewport.
+    // Position the chosen agreement after that layout change, before painting.
+    if (toggle?.isConnected && toggle.getAttribute("aria-expanded") === "true") {
+      toggle.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [openId]);
 
   function update(index: number, patch: Partial<MasterAgreement>) {
     onChange(agreements.map((item, position) => position === index ? { ...item, ...patch } : item));
@@ -95,7 +106,10 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
           const heading = songLayout ? agreementHeading(agreement, index, agreements.length) : agreement.label || (index === 0 ? "Contrato principal" : `Contrato ${index + 1}`);
           return <section className={`${styles.agreementItem} ${songLayout ? styles.songAgreement : ""} ${open && songLayout ? styles.songAgreementOpen : ""}`} key={agreement.id} aria-label={heading}>
             <div className={styles.agreementRow}>
-              <button type="button" className={styles.agreementToggle} aria-expanded={open} aria-controls={`agreement-${agreement.id}`} onClick={() => onOpenChange(open ? null : agreement.id)}>
+              <button type="button" className={styles.agreementToggle} aria-expanded={open} aria-controls={`agreement-${agreement.id}`} onClick={(event) => {
+                openingToggle.current = open ? null : event.currentTarget;
+                onOpenChange(open ? null : agreement.id);
+              }}>
                 <ChevronDown size={17} className={open ? styles.chevronOpen : ""} />
                 {songLayout ? <div className={styles.agreementHeading}><strong>{heading}</strong><small>{agreementSummary(agreement)}</small></div> : <>
                   <strong>{heading}</strong>

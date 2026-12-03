@@ -242,6 +242,11 @@ Fuentes públicas de lanzamiento:
 
 ## Verificación
 
+Al abrir otro acuerdo dentro de una ficha, su encabezado queda visible arriba
+del formulario, con un pequeño margen. La posición se ajusta después de cerrar
+el acuerdo anterior para evitar que el navegador deje los primeros campos fuera
+de vista. Cambiar de acuerdo sólo modifica la navegación de la pantalla.
+
 `qa_contract_source_models` cubre alcances, superposiciones, ambos casos económicos,
 invitados pendientes, ajustes, conservación de centavos, propuestas sin escritura,
 identidad de obras migradas, filtros y versiones históricas. Las pruebas de

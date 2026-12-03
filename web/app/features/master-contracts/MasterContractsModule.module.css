@@ -424,6 +424,7 @@
 .agreementRow { display: flex; align-items: center; gap: 8px; }
 .agreementToggle { display: flex; align-items: center; gap: 11px; width: 100%; min-width: 0; min-height: 53px; margin: 0; padding: 8px 4px; border: 0; border-radius: 0; background: transparent; color: #eef8f7; text-align: left; box-shadow: none; transform: none; }
 .agreementToggle:hover { background: rgba(41, 119, 112, .16); transform: none; }
+.agreementToggle { scroll-margin-top: 16px; }
 .agreementToggle strong { min-width: 0; font-size: .84rem; overflow-wrap: anywhere; }
 .agreementToggle span { margin-left: auto; color: #a5bdc0; font-size: .73rem; white-space: nowrap; }
 .agreementToggle svg { flex: 0 0 auto; color: #80cfc2; transition: transform .15s; }
