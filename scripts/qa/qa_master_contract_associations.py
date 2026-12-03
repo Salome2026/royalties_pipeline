@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import ExitStack
+from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
 from unittest.mock import MagicMock, patch
 import polars as pl
 
@@ -258,6 +263,116 @@ class ContractAssociationTests(unittest.TestCase):
             self.assertEqual(auth.call_args_list[1].args[2], "approve")
             self.assertIn("pg_advisory_xact_lock", conn.execute.call_args.args[0])
             verify.assert_called_once()
+
+
+class ContractAssociationReleaseTests(unittest.TestCase):
+    """Exercise the real alias resolver and closing endpoint across cold/warm contexts."""
+
+    def setUp(self):
+        from lib.product_income import FILE
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.catalog_path = self.directory / api.CATALOG_MASTER_FILE
+        self.upc = "8721466047355"
+        self.catalog = pl.DataFrame({"asset_isrc": [ISRC, None],
+            "catalog_key": ["ISRC:" + ISRC, "UPC:" + self.upc], "upcs": [self.upc, self.upc]})
+        self.catalog.write_parquet(self.catalog_path)
+        self.product = {"schema_version": 1, "scope": "regular", "rule": "product-income-equal-tracks-v1",
+            "products": {"UPC:" + self.upc.zfill(14): {"status": "validated", "tracks": [{"isrc": ISRC, "position": 1}]}}}
+        self.product_path = self.directory / FILE
+        self.product_path.write_text(json.dumps(self.product), encoding="utf-8")
+        self.paths = {api.CATALOG_MASTER_FILE: self.catalog_path, FILE: self.product_path}
+        self.native = [evidence(source="onerpm", account="gusty_dj"), evidence(source="fuga", account="indyana_records")]
+        stack = ExitStack(); self.addCleanup(stack.close)
+        stack.enter_context(patch.object(api, "ensure_marts", side_effect=lambda **_: dict(self.paths)))
+        cache = stack.enter_context(patch.object(api, "mart_release_cache"))
+        cache.return_value.release_id_for.return_value = "file-release"
+        cache.return_value.status.return_value = {"active_release_id": "another-active-release"}
+        self.published = stack.enter_context(patch.object(api, "published_unassigned_income", return_value=([], [])))
+        stack.enter_context(patch.object(api, "contract_evidence", return_value=[]))
+        self.native_query = stack.enter_context(patch.object(api, "contract_identity_evidence", side_effect=lambda *_, **__: deepcopy(self.native)))
+
+    def test_cold_warm_and_foreign_context_keep_same_displayed_and_closing_signatures(self):
+        from lib.product_income import current_index, use_product_income
+        foreign = deepcopy(self.product)
+        foreign["products"]["UPC:" + self.upc.zfill(14)]["tracks"][0]["isrc"] = OTHER
+        results = []
+        for ambient in [None, foreign, None]:
+            with use_product_income(ambient), patch.dict("os.environ", {"VPO_CATALOG_MASTER_PATH": str(self.directory / "unrelated" / "catalog_master.parquet")}):
+                items = api.master_contract_associations(ISRC, [], {})
+                self.assertTrue(all(item["automatic"] and item["included"] for item in items))
+                decisions = [choice(item) for item in items]
+                refreshed = api.master_contract_associations(ISRC, decisions, {})
+                validate_choices(decisions, [], refreshed)
+                from app.master_contract_associations import validate_closure
+                validate_closure(refreshed, decisions)
+                self.assertEqual(current_index(), ambient)
+                results.append([item["evidence_signature"] for item in items])
+        self.assertEqual(results[0], results[1]); self.assertEqual(results[1], results[2])
+        self.assertTrue(all(call.kwargs["release_id"] == "file-release" for call in self.native_query.call_args_list))
+        self.assertTrue(all(call.args == ("file-release",) for call in self.published.call_args_list))
+
+    def test_old_release_does_not_inherit_product_from_ambient_or_adjacent_file(self):
+        from lib.product_income import FILE, use_product_income
+        del self.paths[FILE]
+        with use_product_income(self.product):
+            items = api.master_contract_associations(ISRC, [], {})
+        self.assertTrue(all(not item["automatic"] for item in items))
+
+    def test_missing_published_product_fails_verification_instead_of_showing_complete(self):
+        self.product_path.unlink()
+        with self.assertRaises(api.HTTPException) as error:
+            api.master_contract_associations(ISRC, [], {})
+        self.assertEqual(error.exception.status_code, 503)
+        self.native_query.assert_not_called()
+
+    def test_shared_product_is_still_blocked(self):
+        self.product["products"]["UPC:" + self.upc.zfill(14)]["tracks"].append({"isrc": OTHER, "position": 2})
+        self.product_path.write_text(json.dumps(self.product), encoding="utf-8")
+        self.native = [dict(row, isrcs=[ISRC, OTHER]) for row in self.native]
+        items = api.master_contract_associations(ISRC, [], {})
+        self.assertTrue(all(not item["selectable"] and not item["included"] for item in items))
+
+    def test_editor_read_and_close_accept_zero_guest_without_rewriting_saved_choices(self):
+        from lib.product_income import use_product_income
+        items = api.master_contract_associations(ISRC, [], {})
+        decisions = [choice(item) for item in items]
+        allocation = {"principal": "Gusty DJ", "principal_percent": 100, "indyana_percent": None,
+            "apply_guest_contracts": False, "principal_rule": {"treatment": "direct"},
+            "participants": [{"artist": "ECKO", "percent": 0, "internal_contract_indyana_percent": None, "rule": {"treatment": "direct"}}]}
+        split = {**allocation, "agreement_confirmed": True, "has_contract": True, "master_type": "distribution",
+            "code_association_overrides": decisions,
+            "agreements": [{"id": "one", "label": "ONErpm", "commercialization": "distribution", "allocation_model": "pools",
+                "master_pool_percent": 0, "company_name": "Indyana", "owners": [], "effective_from": None,
+                "effective_from_history": True, "effective_until": None, "source_accounts": [{"source": "onerpm", "account": "gusty_dj"}],
+                "allocation": allocation}]}
+        previous = {"version": 2, "closed": False, "split": split}; original = deepcopy(previous)
+        conn = MagicMock()
+        def save(_conn, _isrc, payload, **options):
+            master_contracts.validate_split(payload, options["closed"], False)
+            return {"isrc": ISRC, "closed": options["closed"], "split": payload, "version": 3}
+        with use_product_income(None), patch.object(api, "require_api_key"), \
+                patch.object(api, "operational_connect") as connect, \
+                patch.object(api, "require_master_contract_user", return_value="tester"), \
+                patch.object(api, "master_contract_catalog", return_value=self.catalog), \
+                patch.object(api, "read_split", return_value=previous), \
+                patch.object(api, "read_contract_association_claims", return_value={}), \
+                patch.object(api, "is_postgres_connection", return_value=True), \
+                patch.object(api, "db_sql", side_effect=lambda _, sql: sql), \
+                patch("app.master_contract_review.ensure_schema"), \
+                patch.object(api, "save_association_review", return_value={}), \
+                patch.object(api, "save_split", side_effect=save) as save_call:
+            connect.return_value.__enter__.return_value = conn
+            displayed = api.get_master_contract_associations(ISRC, "key", "tester", include_income=False)
+            self.assertEqual(displayed["pending_codes"], [])
+            request = api.MasterContractSaveRequest(split=split, closed=True, expected_version=2)
+            result = api.put_master_contract(ISRC, request, "key", "tester")
+        self.assertTrue(result["closed"])
+        self.assertEqual(result["split"]["agreements"][0]["allocation"]["participants"][0]["percent"], 0)
+        self.assertEqual(result["split"]["code_association_overrides"], decisions)
+        self.assertEqual(save_call.call_args.kwargs["expected_version"], 2)
+        self.assertEqual(previous, original)
 
 
 if __name__ == "__main__":

@@ -143,6 +143,19 @@ identifica los porcentajes vacíos y la cuenta correspondiente. Un porcentaje
 vacío no equivale a cero; un acuerdo desde el comienzo del historial no necesita
 otra fecha para cerrar. Este aviso conserva las validaciones de cierre existentes.
 
+La lectura de códigos y la comprobación de cierre fijan explícitamente el
+catálogo y la asignación de productos de la misma publicación. La identidad de
+un UPC no depende del entorno preparado por una consulta anterior. Se calcula
+una sola resolución de códigos por comprobación y se usa el identificador de
+publicación correspondiente a esos archivos, aunque otra publicación pase a
+ser activa mientras se trabaja. Una publicación antigua sin asignación de
+productos no hereda la de otra publicación. Si no se puede leer o validar la
+evidencia fijada, la comprobación falla sin guardar.
+Ante un rechazo del cierre o de una revisión de asociados, la pantalla vuelve
+a consultar la evidencia, conservando el borrador y las decisiones del operador.
+Un cambio real de evidencia continúa requiriendo su validación; no se confirma
+ni descarta ningún código automáticamente para superar el rechazo.
+
 Cada acuerdo puede alcanzar todas las distribuidoras/cuentas, como antes,
 o pares explícitos `source`/`account`. La ausencia de `source_accounts`
 mantiene el alcance general. Un alcance explícito vacío es inválido.

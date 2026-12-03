@@ -9402,31 +9402,35 @@ def post_unidentified_link(reference_id: str, request: MasterUnidentifiedLinkReq
 
 def master_contract_associations(isrc: str, choices: list[dict[str, Any]], claims: dict[str, str]) -> list[dict[str, Any]]:
     if is_wml():return []
-    path = ensure_marts(filenames=[CATALOG_MASTER_FILE])[CATALOG_MASTER_FILE]
+    marts = ensure_marts(filenames=[CATALOG_MASTER_FILE])
+    path = marts[CATALOG_MASTER_FILE]
     catalog = pl.read_parquet(path)
     matches = catalog.filter(pl.col("asset_isrc") == isrc)
     if matches.is_empty():
         raise HTTPException(status_code=404, detail="El ISRC no figura en el catálogo publicado.")
     try:
-        release_id = mart_release_cache().status().get("active_release_id")
-        if not release_id:
-            raise ValueError("No hay una version publicada disponible.")
-        _, published = published_unassigned_income(release_id)
-        aliases = {row["alias_catalog_key"]: row["catalog_key"] for row in catalog_alias_lookup(path).to_dicts()}
-        inferred = contract_evidence(contract_metadata_catalog(catalog.to_dicts()), published, aliases, {isrc: choices}, claims)
-        evidence = contract_identity_evidence(isrc, matches.row(0, named=True), release_id=release_id)
-        by_key = {json.dumps([row["kind"], row["code"], row["source"], row["account"]], separators=(",", ":")): row
-                  for row in evidence}
-        chosen_keys = {choice["key"] for choice in choices}
-        for row in inferred:
-            key = json.dumps([row["kind"], row["code"], row["source"], row["account"]], separators=(",", ":"))
-            if isrc in (row.get("inferred_isrcs") or []) or key in chosen_keys or claims.get(key) == isrc:
-                by_key[key] = {**by_key.get(key, {}), **row}
-        evidence = list(by_key.values())
+        # Match the namespace used by catalog_alias_lookup. Both the displayed
+        # candidates and the closing check must use this release's products,
+        # even in a fresh process or after an unrelated request changed its env.
+        from lib.product_income import use_product_income_marts
+        with use_product_income_marts(marts):
+            release_id = master_contract_mart_release_id(marts)
+            if not release_id:
+                raise ValueError("No hay una version publicada disponible.")
+            _, published = published_unassigned_income(release_id)
+            aliases = {row["alias_catalog_key"]: row["catalog_key"] for row in catalog_alias_lookup(path).to_dicts()}
+            inferred = contract_evidence(contract_metadata_catalog(catalog.to_dicts()), published, aliases, {isrc: choices}, claims)
+            evidence = contract_identity_evidence(isrc, matches.row(0, named=True), release_id=release_id)
+            by_key = {json.dumps([row["kind"], row["code"], row["source"], row["account"]], separators=(",", ":")): row
+                      for row in evidence}
+            chosen_keys = {choice["key"] for choice in choices}
+            for row in inferred:
+                key = json.dumps([row["kind"], row["code"], row["source"], row["account"]], separators=(",", ":"))
+                if isrc in (row.get("inferred_isrcs") or []) or key in chosen_keys or claims.get(key) == isrc:
+                    by_key[key] = {**by_key.get(key, {}), **row}
+            return append_missing_choices(contract_association_candidates(isrc, list(by_key.values()), aliases, choices, claims), choices)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="No se pudo verificar los códigos asociados. Volvé a intentar; no se guardó ningún cambio.") from exc
-    aliases = {row["alias_catalog_key"]: row["catalog_key"] for row in catalog_alias_lookup(path).to_dicts()}
-    return append_missing_choices(contract_association_candidates(isrc, evidence, aliases, choices, claims), choices)
 
 
 @app.get("/master-contracts/{isrc}/associations")

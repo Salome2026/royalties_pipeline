@@ -8,6 +8,7 @@ import { associationScope, associationGroupState, groupedAssociations, pendingAs
 export type { AssociationChoice, AssociationValidation } from "./associationLogic";
 type Props = {
   isrc: string; version: number; canEdit: boolean; choices: AssociationChoice[];
+  refreshRevision?: number;
   onChange: (choices: AssociationChoice[]) => void;
   onValidationChange: (state: AssociationValidation) => void;
 };
@@ -54,7 +55,7 @@ function AssociationTable({ groups, isrc, choices, canEdit, ugc = false, onDecid
   </>;
 }
 
-export function ContractAssociationsPanel({ isrc, version, canEdit, choices, onChange, onValidationChange }: Props) {
+export function ContractAssociationsPanel({ isrc, version, canEdit, choices, onChange, onValidationChange, refreshRevision = 0 }: Props) {
   const [open, setOpen] = useState(false);
   const [ugcOpen, setUgcOpen] = useState(false);
   const [items, setItems] = useState<Association[]>([]);
@@ -78,7 +79,7 @@ export function ContractAssociationsPanel({ isrc, version, canEdit, choices, onC
       .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "No se pudieron verificar los códigos."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [isrc, version, reload]);
+  }, [isrc, version, reload, refreshRevision]);
 
   const pending = pendingAssociationCodes(items, choices).length;
   useEffect(() => { onValidationChange({ loading, pending, error }); }, [loading, pending, error, onValidationChange]);
@@ -105,7 +106,7 @@ export function ContractAssociationsPanel({ isrc, version, canEdit, choices, onC
   const ugc = filtered.filter((group) => group.section === "ugc");
   const associatedCount = groups.filter((group) => group.section === "associated").length;
   const ugcCount = groups.length - associatedCount;
-  const tableKey = `${isrc}:${kind}:${search}:${reload}`;
+  const tableKey = `${isrc}:${kind}:${search}:${reload}:${refreshRevision}`;
 
   return <section className={styles.associationsBand}>
     <div className={styles.associationsHeading}>

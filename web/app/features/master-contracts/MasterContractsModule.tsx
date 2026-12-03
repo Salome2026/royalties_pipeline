@@ -148,6 +148,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
   const [leaveForDashboard, setLeaveForDashboard] = useState(false);
   const [associating, setAssociating] = useState<UnidentifiedIncome | null>(null);
   const [associationValidation, setAssociationValidation] = useState<AssociationValidation>({ loading: true, pending: 0, error: "" });
+  const [associationRefresh, setAssociationRefresh] = useState(0);
   const [selectedIsrcs, setSelectedIsrcs] = useState<string[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const selectable = canEdit && !wml && status === "open";
@@ -372,6 +373,12 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
       void loadList();
       return true;
     } catch (error) {
+      if (nextClosed || completeReview || approveChange) {
+        // Keep the operator's draft, but do not keep a stale "validation complete"
+        // indicator after the server rejected a closing or association review.
+        setAssociationValidation({ loading: true, pending: 0, error: "" });
+        setAssociationRefresh(value => value + 1);
+      }
       onMessage({ type: "error", text: error instanceof Error ? error.message : "No se pudo guardar el reparto." });
       return false;
     } finally {
@@ -429,6 +436,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
           {canEdit && (preparingChange || detail.contract_change?.status === "pending") && <button type="button" className={styles.textAction} disabled={saving} onClick={() => void discardChange()}>Descartar cambio</button>}
         </section>}
         <ContractAssociationsPanel key={detail.isrc} isrc={detail.isrc} version={detail.version} canEdit={(canEditCurrent || (canEdit && canApprove)) && !saving}
+          refreshRevision={associationRefresh}
           choices={draft.code_association_overrides || []} onChange={(choices) => updateDraft({ code_association_overrides: choices })}
           onValidationChange={setAssociationValidation} />
         {!wml && closed && !preparingChange && (detail.association_review_pending || dirty) && canEdit && canApprove && <button type="button" className={styles.primaryButton} disabled={saving || associationsIncomplete || errors.length > 0} onClick={() => void save(closed, true)}>Finalizar revisión de asociaciones</button>}
