@@ -30,6 +30,7 @@ import polars as pl
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from google.cloud import storage
+from google.api_core.exceptions import Cancelled, DeadlineExceeded
 from pydantic import BaseModel, Field
 from app.royalty_scope import is_wml, MARTS as SCOPE_MARTS, RELEASE as SCOPE_RELEASE, wml_release_prefix, WML_DATASET
 
@@ -90,6 +91,7 @@ from app.bigquery_dashboard import (
     royalty_isrc_income_bigquery,
     royalty_isrc_source_accounts_bigquery,
     royalty_isrc_statement_income_bigquery,
+    is_query_budget_exceeded,
 )
 from app.report_jobs import (
     create_or_reuse_report_job,
@@ -10848,13 +10850,16 @@ def royalties_dashboard(
             )
         except Exception as exc:
             elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            resource_error = (is_query_budget_exceeded(exc) or isinstance(exc, (TimeoutError, Cancelled, DeadlineExceeded))
+                or any(error.get("reason") in {"stopped", "resourcesExceeded"} for error in getattr(exc, "errors", None) or []))
+            allow_fallback = VPO_ROYALTIES_DASHBOARD_BIGQUERY_FALLBACK and not resource_error
             log_dashboard_backend_event(
                 backend="bigquery",
-                outcome="fallback" if VPO_ROYALTIES_DASHBOARD_BIGQUERY_FALLBACK else "error",
+                outcome="fallback" if allow_fallback else "error",
                 elapsed_ms=elapsed_ms,
                 error_type=type(exc).__name__,
             )
-            if not VPO_ROYALTIES_DASHBOARD_BIGQUERY_FALLBACK:
+            if not allow_fallback:
                 raise HTTPException(status_code=503, detail="El dashboard analitico no esta disponible.") from exc
             response.headers["X-VPO-Dashboard-Backend"] = "parquet-fallback"
         else:

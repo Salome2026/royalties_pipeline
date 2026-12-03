@@ -4126,7 +4126,7 @@ export default function Home() {
       }
       const enhanced = !wmlScope && explorerActive(selection);
       if (enhanced) explorerParams(query, selection);
-      const response = await fetch(`/api/royalties-dashboard${enhanced ? "/explore" : ""}?${query}`, { cache: "no-store", signal: controller.signal });
+      const response = await fetch(`/api/royalties-dashboard${enhanced ? "/explore" : ""}?${query}`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]) });
       if (requestId !== royaltiesDashboardRequest.current) return;
       if (!response.ok) {
         const payload = await response.json().catch(() => ({ error: "No se pudo cargar dashboard de regalias." }));

@@ -32,14 +32,19 @@ export async function GET(request: NextRequest) {
   if ("error" in config) return config.error;
 
   const params = request.nextUrl.searchParams.toString();
-  const response = await fetch(`${config.apiUrl}/royalties-dashboard${params ? `?${params}` : ""}`, {
-    headers: {
-      ...royaltyHeaders(config),
-      "X-VPO-Username": config.user.username,
-    },
-    cache: "no-store",
-  });
+  try {
+    const response = await fetch(`${config.apiUrl}/royalties-dashboard${params ? `?${params}` : ""}`, {
+      headers: {
+        ...royaltyHeaders(config),
+        "X-VPO-Username": config.user.username,
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(60000),
+    });
 
-  if (!response.ok) return apiError(response);
-  return NextResponse.json(await response.json());
+    if (!response.ok) return apiError(response);
+    return NextResponse.json(await response.json());
+  } catch {
+    return NextResponse.json({ error: "El dashboard no respondió a tiempo. Volvé a intentar." }, { status: 504 });
+  }
 }

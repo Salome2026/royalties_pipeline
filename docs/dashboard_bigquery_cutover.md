@@ -31,6 +31,18 @@ a inferir como parte de esta reparacion de columnas.
 - `/health/ready` expone la configuracion activa del dashboard.
 - Los logs `royalties_dashboard_backend` registran resultado, latencia y tipo
   de error sin guardar filtros ni datos del usuario.
+- Si una consulta alcanza el límite de bytes, se descubren primero los meses
+  exactos que corresponden a sus filtros. BigQuery lee las particiones de esos
+  statements en bloques anuales y, si hace falta, mensuales. Los resultados
+  filtrados se reúnen temporalmente y se agregan una sola vez: totales, unidades,
+  ajustes, rankings y paginación conservan el mismo cálculo y denominador.
+  El límite de 5 GB continúa vigente; no se trasladan estos errores al cálculo
+  Parquet pesado del servicio. Tampoco se usa ese respaldo ante un límite de
+  tiempo o recursos. Las consultas sin palabras clave evitan leer el texto de
+  búsqueda que no necesitan.
+- La consulta analítica tiene un límite de ejecución de 45 segundos. La ruta web
+  corta la espera a los 60 segundos y la pantalla a los 65, mostrando un error
+  reintentable en lugar de conservar indefinidamente «Calculando».
 - Cada consulta resuelve primero la version `ready` de `current_release` y
   pasa ese identificador como parametro a `royalty_dashboard_rankings`. Las
   opciones y los importes leen la misma version. El filtro explicito permite

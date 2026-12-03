@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Any, Iterable
 
 from google.cloud import bigquery
+from google.api_core.exceptions import GoogleAPICallError
 
 from app.dashboard_rank_page import RankPage, rank_snapshot
 from scripts.lib.distributor_adjustment import adjustment_rules
@@ -88,6 +89,7 @@ def dashboard_sql(
     policy_document: dict[str, Any],
     refreshed_catalog: bool = False,
     rank_page: RankPage | None = None,
+    search_enabled: bool = True,
 ) -> str:
     if period_basis == "transaction_month":
         period_column = "transaction_month"
@@ -102,6 +104,8 @@ def dashboard_sql(
     factor_sql = personalization_factor_sql(policy_document)
     table_name = "royalty_catalog_dashboard" if refreshed_catalog else "royalty_dashboard_rankings"
     table = f"`{project}.{dataset}.{table_name}`"
+    search_sql = (r"REGEXP_REPLACE(NORMALIZE_AND_CASEFOLD(COALESCE(search_text, ''), NFD), r'\pM', '')"
+                  if search_enabled else "''")
     ranking_unions = [
         ("sources", "source"),
         ("dsp", "dsp"),
@@ -149,6 +153,7 @@ WITH option_base AS (
 base AS (
   SELECT
     {period_column} AS period_month,
+    statement_month AS scan_statement_month,
     source,
     account,
     artist,
@@ -162,7 +167,7 @@ base AS (
     COALESCE(amount_usd, 0) * ({factor_sql}) AS amount_usd,
     COALESCE(units, 0) AS units,
     COALESCE(raw_rows, 0) AS raw_rows,
-    REGEXP_REPLACE(NORMALIZE_AND_CASEFOLD(COALESCE(search_text, ''), NFD), r'\pM', '') AS normalized_search
+    {search_sql} AS normalized_search
   FROM {table}
   WHERE release_id = @release_id AND {period_column} IS NOT NULL
     AND (
@@ -403,6 +408,69 @@ ORDER BY statement_month
     return [dict(row.items()) for row in query_client.query(sql, job_config=config, location=location).result()]
 
 
+def is_query_budget_exceeded(exc: Exception) -> bool:
+    return (any(error.get("reason") == "bytesBilledLimitExceeded" for error in getattr(exc, "errors", None) or [])
+            or "Query exceeded limit for bytes billed" in str(exc))
+
+
+def bounded_dashboard_rows(sql: str, config: bigquery.QueryJobConfig, client: bigquery.Client, location: str,
+                           *, selection=None, monthly: bool = False) -> list[dict]:
+    """Keep the byte guard: discover the exact scope, read partitions, aggregate once."""
+    # These boundaries belong to dashboard_sql, never to caller-supplied SQL.
+    filtered_prefix = sql[:sql.index("\navailable_months AS (")].rstrip().removesuffix(",")
+    scoped_prefix = sql[:sql.index("\ntotals AS (")].rstrip().removesuffix(",")
+    discovery_sql = scoped_prefix + """
+SELECT
+  ARRAY(SELECT DISTINCT AS STRUCT source, account FROM option_base
+    WHERE source IS NOT NULL AND account IS NOT NULL ORDER BY source, account) AS source_accounts,
+  (SELECT MIN(period_month) FROM option_base WHERE period_month IS NOT NULL) AS first_month,
+  (SELECT MAX(period_month) FROM option_base WHERE period_month IS NOT NULL) AS last_month,
+  ARRAY(SELECT period_month FROM selected_months ORDER BY period_month) AS months,
+  ARRAY(SELECT DISTINCT scan_statement_month FROM scoped
+    WHERE scan_statement_month IS NOT NULL ORDER BY scan_statement_month) AS statements,
+  EXISTS(SELECT 1 FROM scoped WHERE scan_statement_month IS NULL) AS undated
+"""
+    if selection is None:
+        selection = next(iter(client.query(discovery_sql, job_config=config, location=location).result()))
+    partitions = {}
+    for value in selection["statements"]:
+        key = (value.year, value.month if monthly else 0)
+        partitions.setdefault(key, []).append(value)
+    windows = [f"statement_month BETWEEN DATE '{min(days).isoformat()}' AND DATE '{max(days).isoformat()}'"
+               for _, days in sorted(partitions.items())]
+    if selection["undated"]:
+        windows.append("statement_month IS NULL")
+    projection = "period_month, source, account, artist, title, dsp, monetization, content_origin, territory, sale_type, label, amount_usd, units, raw_rows"
+    statements = []
+    for index, window in enumerate(windows or ["FALSE"]):
+        bounded = filtered_prefix.replace("WHERE release_id = @release_id AND",
+            f"WHERE release_id = @release_id AND ({window}) AND", 1)
+        command = "CREATE TEMP TABLE dashboard_filtered AS" if index == 0 else "INSERT INTO dashboard_filtered"
+        statements.append(f"{command}\n{bounded}\nSELECT {projection} FROM filtered WHERE period_month IN UNNEST(@selected_months);")
+    # No rounding or per-partition ranking: totals and pagination use every selected row together.
+    statements.append("""WITH option_base AS (
+  SELECT source, account, period_month FROM dashboard_filtered WHERE FALSE
+), scoped AS (SELECT * FROM dashboard_filtered),
+selected_months AS (SELECT DISTINCT period_month FROM scoped),
+""" + sql[sql.index("\ntotals AS ("):])
+    bounded_config = bigquery.QueryJobConfig.from_api_repr(config.to_api_repr())
+    bounded_config.query_parameters = [*config.query_parameters,
+        bigquery.ArrayQueryParameter("selected_months", "DATE", list(selection["months"]))]
+    try:
+        rows = [dict(row.items()) for row in client.query("\n".join(statements), job_config=bounded_config, location=location).result()]
+    except GoogleAPICallError as exc:
+        if monthly or not is_query_budget_exceeded(exc):
+            raise
+        return bounded_dashboard_rows(sql, config, client, location, selection=selection, monthly=True)
+    rows = [row for row in rows if row["section"] not in {"option_pair", "option_bounds"}]
+    if "WHERE section IN ('ranking', 'totals', 'selected_month')" not in sql:
+        columns = "section category name source account month amount_usd units row_count artists titles month_count source_count account_count first_month last_month".split()
+        rows.extend({**dict.fromkeys(columns), "section": "option_pair", **dict(pair)} for pair in selection["source_accounts"])
+        rows.append({**dict.fromkeys(columns), "section": "option_bounds",
+            "first_month": selection["first_month"], "last_month": selection["last_month"]})
+    return rows
+
+
 def query_rows(
     *,
     sql: str,
@@ -425,6 +493,7 @@ def query_rows(
     query_client = client or dashboard_client(project, location)
     config = bigquery.QueryJobConfig(
         maximum_bytes_billed=maximum_bytes_billed,
+        job_timeout_ms=45_000,
         query_parameters=[
             bigquery.ScalarQueryParameter("release_id", "STRING", release_id),
             bigquery.ScalarQueryParameter("source", "STRING", source),
@@ -439,7 +508,12 @@ def query_rows(
             bigquery.ScalarQueryParameter("full_catalog_rankings", "BOOL", full_catalog_rankings),
         ]
     )
-    return [dict(row.items()) for row in query_client.query(sql, job_config=config, location=location).result()]
+    try:
+        return [dict(row.items()) for row in query_client.query(sql, job_config=config, location=location).result()]
+    except GoogleAPICallError as exc:
+        if not is_query_budget_exceeded(exc):
+            raise
+    return bounded_dashboard_rows(sql, config, query_client, location)
 
 
 def royalty_detail_count_bigquery(
@@ -753,6 +827,7 @@ def royalties_dashboard_bigquery(
         policy_document=policy_document,
         refreshed_catalog=dashboard_release != release["release_id"],
         rank_page=rank_page,
+        search_enabled=bool(search_tokens),
     )
     rows = query_rows(
         sql=sql,

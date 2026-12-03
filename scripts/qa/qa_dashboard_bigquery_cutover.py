@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
-from fastapi import Response
+from fastapi import HTTPException, Response
+from google.api_core.exceptions import DeadlineExceeded, InternalServerError
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -123,11 +125,45 @@ def assert_dashboard_switch() -> None:
         api.query_royalties_dashboard_from_bigquery = original_query
 
 
+def assert_resource_errors_do_not_start_heavy_fallback() -> None:
+    errors = [
+        InternalServerError("Query exceeded limit for bytes billed: 5000000000"),
+        InternalServerError("quota", errors=[{"reason": "bytesBilledLimitExceeded"}]),
+        InternalServerError("resources", errors=[{"reason": "resourcesExceeded"}]),
+        DeadlineExceeded("query timed out"), TimeoutError("query timed out"),
+    ]
+    for error in errors:
+        with patch.object(api, "VPO_ROYALTIES_DASHBOARD_BACKEND", "bigquery"), \
+             patch.object(api, "VPO_ROYALTIES_DASHBOARD_BIGQUERY_FALLBACK", True), \
+             patch.object(api, "VPO_API_KEY", "test-key"), \
+             patch.object(api, "query_royalties_dashboard_from_bigquery", side_effect=error), \
+             patch.object(api, "ensure_marts", side_effect=AssertionError("Heavy fallback must not start")) as parquet:
+            try:
+                api.royalties_dashboard(response=Response(), x_vpo_api_key="test-key")
+            except HTTPException as result:
+                assert result.status_code == 503
+            else:
+                raise AssertionError("Resource failure must finish with a retryable response")
+            parquet.assert_not_called()
+
+
+def assert_empty_search_avoids_text_scan() -> None:
+    client = RecordingBigQueryClient()
+    royalties_dashboard_bigquery(policy_document={}, client=client)
+    assert "COALESCE(search_text" not in client.sql
+    royalties_dashboard_bigquery(policy_document={}, keyword="Gusty dj", client=client)
+    assert "COALESCE(search_text" in client.sql
+    assert client.job_config.maximum_bytes_billed == 5_000_000_000
+    assert int(client.job_config.job_timeout_ms) == 45_000
+
+
 def main() -> None:
     assert_bigquery_cost_guard()
     assert_unrestricted_artist_scope_handles_null_array()
     assert_ready_snapshot_selection()
     assert_dashboard_switch()
+    assert_resource_errors_do_not_start_heavy_fallback()
+    assert_empty_search_avoids_text_scan()
     print("Dashboard BigQuery cutover contract OK")
 
 
