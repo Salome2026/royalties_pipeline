@@ -41,12 +41,27 @@ def matches_income(agreement: dict, row: dict, as_of: str) -> bool:
     from app.master_contracts import _period_start, _period_end
 
     month = row.get("statement_month") or row.get("statement_period")
-    if not month or not agreement.get("effective_from"):
+    if not month:
         return False
     day = _period_start(str(month))
-    start = _period_start(agreement["effective_from"])
+    start = agreement_start(agreement)
+    if start is None:
+        return False
     end = _period_end(agreement["effective_until"]) if agreement.get("effective_until") else _period_start(as_of)
     return start <= day <= end and matches_source(agreement, row.get("source"), row.get("account"))
+
+
+def agreement_start(agreement: dict):
+    """An explicit history scope has no lower bound; an incomplete date is still pending."""
+    from datetime import date
+    from app.master_contracts import _period_start
+
+    history = agreement.get("effective_from_history", False)
+    if not isinstance(history, bool) or (history and agreement.get("effective_from")):
+        raise ValueError("Elegí desde el comienzo del historial o desde una fecha, no ambos.")
+    if history:
+        return date.min
+    return _period_start(str(agreement["effective_from"])) if agreement.get("effective_from") else None
 
 
 def contract_number(agreement: dict) -> int | None:

@@ -51,6 +51,52 @@ def income(amount, source="onerpm", account="gusty_dj", month="2026-06"):
 
 
 class SourceModelTests(unittest.TestCase):
+    def test_explicit_history_covers_earlier_income_and_keeps_accounts_and_end_date(self):
+        one, fuga = distribution(ONE, 0, 10014), distribution(FUGA, 20, 10015)
+        for agreement in [one, fuga]:
+            agreement.update(effective_from=None, effective_from_history=True)
+        saved = state([one, fuga]); before = deepcopy(saved)
+        validate_split(saved['contracts'][0]['split'], True, False)
+        movements = [income(100, month='2022-05'), income(100, month='2026-06'),
+                     income(50, 'fuga', 'indy', '2025-10'), income(9, 'onerpm', 'other', '2022-05')]
+        result = analyze_contractual_income(saved, movements)
+        self.assertEqual({r['artist']: r['amount'] for r in result['recipients']}, {'Indyana': 10, 'Gusty DJ': 240})
+        self.assertEqual(result['pending'], 9)
+        selected = freeze_filter([10014, 10015], [{'number':10014}, {'number':10015}], saved)
+        require_filter(selected, [10014, 10015], saved['release_id'])
+        self.assertTrue(includes_income(selected, ISRC, movements[0]))
+        frame = pl.DataFrame([{**m, 'asset_isrc':ISRC, 'catalog_key':'ISRC:'+ISRC,
+                               'statement_period':m['statement_month']} for m in movements]).lazy()
+        with use_filter(selected): self.assertEqual(filter_income(frame).collect()['amount_usd'].sum(), 250)
+        excel = excel_snapshot(); excel['contracts'] = saved['contracts']
+        _, values, _ = evaluate([row(source='onerpm', account='gusty_dj', statement_period='2022-05'),
+                                  row(amount_usd=50, statement_period='2025-10')], excel)
+        self.assertEqual(values[0]['Gusty DJ'][1], 140)
+        from app import royalty_explorer as explorer
+        from scripts.qa.qa_royalty_explorer import context
+        ctx = context(); ctx['snapshot'] = saved
+        _, rules, full = explorer.compiled_rules(ctx, 'Gusty DJ', restrict_tracks=False)
+        self.assertTrue(all(rule['start'].isoformat() == '0001-01-01' for rule in rules))
+        self.assertEqual(len(full[ISRC]), 2)
+        fuga['effective_until'] = '2025-10'
+        self.assertTrue(matches_income(fuga, income(50, 'fuga', 'indy', '2025-10'), '2026-12-03'))
+        self.assertFalse(matches_income(fuga, income(50, 'fuga', 'indy', '2025-11'), '2026-12-03'))
+        saved['contracts'][0]['split']['agreements'][1]['effective_until'] = None
+        self.assertEqual(saved, before)
+
+    def test_history_is_explicit_and_rejects_ambiguous_dates_and_overlaps(self):
+        one = distribution(ONE, 0, 10014)
+        one['effective_from'] = None
+        self.assertFalse(matches_income(one, income(1, month='2022-05'), '2026-12-03'))
+        with self.assertRaises(ValueError): validate_split(state([one])['contracts'][0]['split'], True, False)
+        one['effective_from_history'] = True
+        with self.assertRaisesRegex(ValueError, 'superponen'):
+            validate_split(state([one, {**one, 'id':'duplicate'}])['contracts'][0]['split'], False, False)
+        one['effective_from'] = '2022-05-01'
+        with self.assertRaises(ValueError): validate_split(state([one])['contracts'][0]['split'], False, False)
+        from app.vpo_corp_api import MasterAgreement
+        self.assertTrue(MasterAgreement(**{**one, 'effective_from':None}).effective_from_history)
+
     def test_latest_gusty_examples_keep_distribution_separate_and_share_remaining_bags(self):
         historical = distribution(FUGA, 20, 10015)
         historical['allocation'].update(principal_percent=60, participants=[{'artist':'Invitado','percent':20,'rule':{'treatment':'direct'}}])

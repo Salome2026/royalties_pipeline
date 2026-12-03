@@ -19,7 +19,7 @@ export function agreementHeading(agreement: MasterAgreement, index: number, tota
 export function agreementSummary(agreement: MasterAgreement): string {
   const kind = agreement.commercialization === "master" ? "Master" : agreement.commercialization === "distribution" ? "Distribución" : "Por definir";
   const number = agreement.contract_number || agreement.distribution_contract_number;
-  const from = agreement.effective_from ? agreement.effective_from.split("-").reverse().join("/") : "Sin definir";
+  const from = agreement.effective_from_history ? "Comienzo del historial" : agreement.effective_from ? agreement.effective_from.split("-").reverse().join("/") : "Sin definir";
   const until = agreement.effective_until ? agreement.effective_until.split("-").reverse().join("/") : "Actual";
   return [kind, number ? `Contrato ${number}` : "Carga manual", `${from} a ${until}`].join(" · ");
 }

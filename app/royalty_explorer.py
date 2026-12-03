@@ -238,7 +238,8 @@ def compiled_rules(context: dict, beneficiary: str | None, *, restrict_tracks: b
                 all_rules[root] = []
                 for agreement in split["agreements"]:
                     shares = allocation_rows(agreement, split)
-                    start = _period_start(agreement["effective_from"])
+                    from app.contract_scope import agreement_start
+                    start = agreement_start(agreement)
                     end = _period_end(agreement["effective_until"]) if agreement.get("effective_until") else date.max
                     rate = sum(s["percent"] for s in shares if beneficiary_key(s["artist"]) == key)
                     pairs = source_accounts(agreement) or [{"source": None, "account": None}]

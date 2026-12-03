@@ -39,7 +39,7 @@ export function visibleAgreements(agreements: MasterAgreement[] | undefined, spl
   }];
 }
 
-export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit, artistOptions, firstStatementDate, openId, onOpenChange, onChange, canAdd = true, showConditions = true, songLayout = false, renderContractTools, renderContent }: {
+export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit, artistOptions, firstStatementDate, openId, onOpenChange, onChange, canAdd = true, showConditions = true, songLayout = false, allowHistoryStart = false, renderContractTools, renderContent }: {
   agreements: MasterAgreement[];
   fallbackAllocation: Allocation;
   canEdit: boolean;
@@ -51,6 +51,7 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
   canAdd?: boolean;
   showConditions?: boolean;
   songLayout?: boolean;
+  allowHistoryStart?: boolean;
   renderContractTools?: (agreement: MasterAgreement) => ReactNode;
   renderContent?: (agreement: MasterAgreement) => ReactNode;
 }) {
@@ -133,7 +134,11 @@ export function MasterAgreementsEditor({ agreements, fallbackAllocation, canEdit
                 </label>
                 {renderContractTools?.(agreement)}
                 <label>Vigente desde
-                  <input type="date" disabled={!canEdit} value={periodBoundary(agreement.effective_from) || ""} onInput={(event) => update(index, { effective_from: event.currentTarget.value || null })} />
+                  {(allowHistoryStart || agreement.effective_from_history) && <select disabled={!canEdit} value={agreement.effective_from_history ? "history" : "date"} onChange={event => update(index, { effective_from_history: event.target.value === "history", effective_from: null })}>
+                    <option value="date">Desde una fecha</option><option value="history">Desde el comienzo del historial</option>
+                  </select>}
+                  {!agreement.effective_from_history && <input type="date" disabled={!canEdit} value={periodBoundary(agreement.effective_from) || ""} onInput={(event) => update(index, { effective_from: event.currentTarget.value || null, effective_from_history: false })} />}
+                  {agreement.effective_from_history && <span className={styles.fieldHint}>Incluye todo el historial de las cuentas elegidas. No establece una fecha de firma.</span>}
                 </label>
                 <label>Vigente hasta
                   <input type="date" disabled={!canEdit} value={periodBoundary(agreement.effective_until, true) || ""} onInput={(event) => update(index, { effective_until: event.currentTarget.value || null })} />

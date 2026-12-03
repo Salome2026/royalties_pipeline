@@ -44,6 +44,7 @@ export type MasterAgreement = {
   owner_split_mode?: "percent" | "equal";
   owners: Array<{ name: string; percent: number | null }>;
   effective_from: string | null;
+  effective_from_history?: boolean;
   effective_until: string | null;
   allocation?: Allocation | null;
 };
@@ -183,7 +184,8 @@ export function contractErrors(agreements: MasterAgreement[], fallback: Allocati
   for (const agreement of agreements) {
     const label = agreement.label || "Contrato";
     errors.push(...distributionRecipientErrors(agreement).map(error => `${label}: ${error}`));
-    const start = periodBoundary(agreement.effective_from);
+    const start = agreement.effective_from_history ? "0001-01-01" : periodBoundary(agreement.effective_from);
+    if (agreement.effective_from_history && agreement.effective_from) errors.push(`${label}: elegí desde el comienzo del historial o desde una fecha, no ambos.`);
     const end = periodBoundary(agreement.effective_until, true);
     if ((agreement.effective_from && !start) || (agreement.effective_until && !end)) errors.push(`${label}: fecha inválida.`);
     if (start && end && start > end) errors.push(`${label}: Hasta es anterior a Desde.`);
@@ -229,7 +231,7 @@ export function contractErrors(agreements: MasterAgreement[], fallback: Allocati
 }
 
 export function agreementIncome(agreement: MasterAgreement | undefined, income: StatementIncome[], today: string): number | null {
-  const start = periodBoundary(agreement?.effective_from || null);
+  const start = agreement?.effective_from_history ? "0001-01-01" : periodBoundary(agreement?.effective_from || null);
   const end = agreement?.effective_until ? periodBoundary(agreement.effective_until, true) : today;
   if (!start || !end || start > end) return null;
   // Statements are monthly in the published mart and use the first day as their canonical date.

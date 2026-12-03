@@ -7,7 +7,7 @@ const compile = name => ts.transpileModule(readFileSync(new URL(name, directory)
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText;
 const logicUrl = uri(compile("contractLogic.ts"));
-const { contractErrors, repartition } = await import(logicUrl);
+const { contractErrors, repartition, agreementIncome } = await import(logicUrl);
 const { prepareAgreementChange } = await import(uri(compile("agreementChangeLogic.ts").replace('"./contractLogic"', JSON.stringify(logicUrl))));
 const allocation = { principal: "Artista", principal_percent: 70, indyana_percent: null, participants: [], apply_guest_contracts: false };
 const base = { id: "one", label: "Histórico", commercialization: "distribution", allocation_model: "pools", master_pool_percent: 30,
@@ -36,4 +36,14 @@ assert.throws(() => prepareAgreementChange([base], allocation, { ...options, fro
 assert.throws(() => prepareAgreementChange([base], allocation, { ...options, sourceAccounts: [] }), /cuenta/);
 assert.throws(() => prepareAgreementChange([base], allocation, { ...options, from: "2026-02-30" }), /válida/);
 assert.deepEqual(base, before);
+const history = { ...base, effective_from: null, effective_from_history: true };
+assert.deepEqual(contractErrors([history], allocation), []);
+assert.equal(agreementIncome(history, [{ statement_month: "2022-05", amount_usd: 100, source: "onerpm", account: "artista" }], "2026-12-03"), 100);
+assert.ok(contractErrors([history, { ...history, id: "duplicate" }], allocation).some(value => value.includes("superponen")));
+assert.ok(contractErrors([{ ...history, effective_from: "2025-01-01" }], allocation).length);
+const changeFromHistory = prepareAgreementChange([history], allocation, { ...options, purpose: "date", copyTerms: true });
+assert.equal(changeFromHistory[0].effective_from_history, true);
+assert.equal(changeFromHistory[0].effective_until, "2026-05-31");
+assert.equal(changeFromHistory[1].effective_from_history, false);
+assert.deepEqual(contractErrors(changeFromHistory, allocation), []);
 console.log("Agreement creation: explicit purpose/copy, separate scopes, dated replacement, historical month dates and unchanged input/previous shares: PASS");

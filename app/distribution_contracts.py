@@ -123,6 +123,7 @@ def save_artist_template(conn: Any, contract: dict, *, number: int | None, expec
     agreement["source_accounts"] = conditions.get("source_accounts")
     # Models contain terms; economic dates remain on each song's agreement.
     agreement.update(effective_from=None, effective_until=None)
+    agreement.pop("effective_from_history", None)
     allocation = agreement.get("allocation") or {}
     if artist_key(allocation.get("principal") or "") != artist_key(artist):
         raise ValueError("El principal del modelo debe ser el artista del contrato.")

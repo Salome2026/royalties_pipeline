@@ -638,7 +638,7 @@ def validate_split(split: dict[str, Any], closed: bool, future_reports_selected:
             raise ValueError("Se admiten hasta veinte contratos por ISRC.")
         ids: set[str] = set()
         intervals: list[tuple[date, date, str, dict]] = []
-        from app.contract_scope import source_accounts, scopes_overlap
+        from app.contract_scope import source_accounts, scopes_overlap, agreement_start
         for index, agreement in enumerate(agreements, start=1):
             source_accounts(agreement)
             agreement_id = str(agreement.get("id") or "").strip()
@@ -653,10 +653,10 @@ def validate_split(split: dict[str, Any], closed: bool, future_reports_selected:
                 raise ValueError(f"{label}: elegí Distribución o Master.")
             start = agreement.get("effective_from")
             end = agreement.get("effective_until")
-            if closed and not start:
+            if closed and not start and not agreement.get("effective_from_history"):
                 raise ValueError(f"{label}: completá Vigente desde.")
             try:
-                start_date = _period_start(str(start)) if start else None
+                start_date = agreement_start(agreement)
                 end_date = _period_end(str(end)) if end else None
             except ValueError as exc:
                 raise ValueError(f"{label}: la vigencia debe ser una fecha o un mes válido.") from exc

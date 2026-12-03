@@ -74,7 +74,7 @@ def require_filter(snapshot, numbers, release):
                    for k in ('included', 'excluded'))):
         raise ValueError('Falta la selección de contratos de la versión publicada del reporte.')
     if snapshot.get('schema_version') == 2:
-        from app.contract_scope import source_accounts
+        from app.contract_scope import source_accounts, agreement_start
         from app.master_contracts import _period_start, _period_end
         agreements = snapshot.get('agreements')
         if not isinstance(agreements, list) or not agreements:
@@ -84,6 +84,7 @@ def require_filter(snapshot, numbers, release):
                     or not contract_numbers(agreement) & set(snapshot['numbers'])):
                 raise ValueError('La selección de acuerdos está incompleta.')
             source_accounts(agreement)
+            agreement_start(agreement)
             if agreement.get('effective_from'):
                 _period_start(agreement['effective_from'])
             if agreement.get('effective_until'):

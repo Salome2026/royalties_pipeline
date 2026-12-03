@@ -60,6 +60,7 @@ export function applyArtistContractModel(model: ArtistContractModel, target: Mas
   }
   allocation.catalog_participant_exclusions = structuredClone(prior.catalog_participant_exclusions);
   return { ...source, id: target.id, label: target.label, effective_from: target.effective_from,
+    effective_from_history: target.effective_from_history,
     effective_until: target.effective_until, source_accounts: structuredClone(model.source_accounts),
     contract_number: model.number, contract_version: model.version,
     distribution_contract_number: undefined, distribution_contract_version: undefined, allocation };

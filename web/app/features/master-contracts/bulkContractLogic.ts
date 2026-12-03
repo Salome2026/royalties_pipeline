@@ -8,6 +8,7 @@ export function applyArtistToDetail(model: ArtistContractModel, detail: Contract
   const target = agreements[selection.index];
   if (!target) throw new Error("Elegí un contrato válido.");
   agreements[selection.index] = applyArtistContractModel(model, { ...target, effective_from: selection.from || null,
+    effective_from_history: selection.from ? false : target.effective_from_history,
     effective_until: selection.until || null }, detail.split, detail.artist_suggestions.artists);
   return { ...structuredClone(detail.split), has_contract: true, agreements, agreement_confirmed: true };
 }
@@ -40,6 +41,7 @@ export function applyContractModel(model: ContractModel, modelIndex: number, tar
     source_accounts: structuredClone(source.source_accounts),
     owners: structuredClone(source.owners), allocation,
     effective_from: from, effective_until: until,
+    effective_from_history: from ? false : agreements[targetIndex].effective_from_history,
   };
   return { ...structuredClone(target.split), agreements, agreement_confirmed: true };
 }
@@ -81,7 +83,7 @@ export function participantDifference(model: ContractModel, modelIndex: number, 
 export function closingErrors(split: Split): string[] {
   const agreements = split.agreements || [];
   return [...contractErrors(agreements, split), ...agreements.flatMap((agreement) => [
-    ...(!agreement.effective_from ? ["Falta definir la vigencia desde."] : []),
+    ...(!agreement.effective_from && !agreement.effective_from_history ? ["Falta definir la vigencia desde."] : []),
     ...(!previewAllocation(agreement, agreementAllocation(agreement, split), 100) ? ["Hay un contrato sin reparto completo."] : []),
   ])];
 }

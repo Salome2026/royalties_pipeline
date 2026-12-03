@@ -127,6 +127,16 @@ durante la publicación.
 
 ## Alcance y vigencia
 
+Desde el 03/12/2026, el inicio de cada acuerdo permite elegir explícitamente
+**Desde el comienzo del historial** (`effective_from_history=true`, sin
+`effective_from`) o una fecha concreta. La primera opción cubre el historial
+completo de las cuentas elegidas; no inventa una fecha de firma ni usa el primer
+ISRC observado como límite. Mantiene el fin de vigencia, el alcance y la
+validación de superposiciones. Sin fecha y sin esta elección el inicio sigue
+pendiente. Los registros anteriores conservan exactamente su comportamiento.
+El corte de lanzamiento de una obra clasifica el contrato que le corresponde;
+no es el comienzo del historial de ingresos cubierto por ese contrato.
+
 Cada acuerdo puede alcanzar todas las distribuidoras/cuentas, como antes,
 o pares explícitos `source`/`account`. La ausencia de `source_accounts`
 mantiene el alcance general. Un alcance explícito vacío es inválido.

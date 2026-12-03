@@ -61,6 +61,7 @@ type ContractList = {
 
 export type ContractDetail = ContractItem & {
   contract_changes_supported?: boolean;
+  contract_history_start_supported?: boolean;
   contract_change?: ContractChange | null;
   associated_income_groups: Array<{ codes: Array<{ kind: string; code: string; source: string; account: string }>; amount_usd: number }>;
   accounts: string | null;
@@ -434,6 +435,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
           <div className={styles.formColumn}>
             {errors.length > 0 && <div className={styles.validationErrors} role="alert">{errors.map((error) => <p key={error}>{error}</p>)}</div>}
             <MasterAgreementsEditor
+              allowHistoryStart={detail.contract_history_start_supported}
               songLayout
               showConditions={!wml}
               agreements={agreements}
@@ -491,13 +493,13 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
               </label>
               <details className={styles.agreementName}><summary>Notas del tema</summary><label className={styles.notesLabel}>Notas del acuerdo<textarea disabled={!canEditCurrent} rows={3} value={draft.notes} onChange={(event) => updateDraft({ notes: event.target.value })} /></label></details>
               <p className={styles.sheetPending} role="status">{associationValidation.loading ? "Verificando códigos asociados..." : associationValidation.error || (associationValidation.pending ? `${associationValidation.pending} códigos por validar.`
-                : agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft))) ? "Falta completar las vigencias o las participaciones de los acuerdos."
+                : agreements.some(item => (!item.effective_from && !item.effective_from_history) || !repartition(item, agreementAllocation(item, draft))) ? "Falta completar las vigencias o las participaciones de los acuerdos."
                 : !draft.agreement_confirmed ? "Falta confirmar el acuerdo y los porcentajes." : preparingChange ? "Cambio completo y códigos validados. Podés confirmar y aplicar el cambio." : closed ? "Reparto cerrado." : "Reparto completo y códigos validados. Podés cerrar la ficha.")}</p>
               {detail.updated_at && <p className={styles.auditLine}>Último guardado: {detail.updated_at} por {detail.updated_by || "-"}.</p>}
               <div className={styles.actions}>
                 {canEditCurrent && <button type="button" className={styles.secondaryButton} disabled={saving || errors.length > 0 || (!dirty && detail.version > 0)} onClick={() => void save()}><FilePenLine size={16} />{saving ? "Guardando..." : preparingChange ? "Guardar cambio en preparación" : "Guardar"}</button>}
                 {canApprove && canEdit && (!closed || preparingChange || !detail.contract_changes_supported) && <button type="button" className={styles.primaryButton} disabled={saving || errors.length > 0 || ((!closed || preparingChange) && (associationsIncomplete || !draft.agreement_confirmed
-                  || agreements.some(item => !item.effective_from || !repartition(item, agreementAllocation(item, draft)))))} onClick={() => {
+                  || agreements.some(item => (!item.effective_from && !item.effective_from_history) || !repartition(item, agreementAllocation(item, draft)))))} onClick={() => {
                     if (preparingChange && !window.confirm("¿Confirmar y aplicar este cambio? Las liquidaciones nuevas usarán las vigencias y repartos que revisaste. Se conservará el historial anterior.")) return;
                     void save(preparingChange || !closed, false, preparingChange);
                   }}><Check size={16} />{preparingChange ? "Confirmar y aplicar cambio" : closed ? "Reabrir" : "Cerrar reparto"}</button>}

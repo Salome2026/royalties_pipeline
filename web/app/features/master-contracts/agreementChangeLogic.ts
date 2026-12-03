@@ -8,7 +8,7 @@ export function prepareAgreementChange(agreements: MasterAgreement[], fallback: 
   if (!base || !/^\d{4}-\d{2}-\d{2}$/.test(options.from) || !Number.isFinite(Date.parse(options.from))
     || new Date(options.from).toISOString().slice(0, 10) !== options.from) throw new Error("Elegí el acuerdo de referencia y una fecha válida.");
   if (options.purpose === "account" && !options.sourceAccounts?.length) throw new Error("Elegí la distribuidora y cuenta del nuevo acuerdo.");
-  if (options.purpose === "date" && (!base.effective_from || options.from <= periodBoundary(base.effective_from)!)) throw new Error("La nueva vigencia debe comenzar después del inicio del acuerdo anterior.");
+  if (options.purpose === "date" && !base.effective_from_history && (!base.effective_from || options.from <= periodBoundary(base.effective_from)!)) throw new Error("La nueva vigencia debe comenzar después del inicio del acuerdo anterior.");
   const allocation = agreementAllocation(base, fallback);
   const next: MasterAgreement = options.copyTerms ? structuredClone({ ...base, allocation }) : {
     id: options.id, label: "Nuevo acuerdo", commercialization: "pending", allocation_model: "pools", owners: [],
@@ -20,6 +20,7 @@ export function prepareAgreementChange(agreements: MasterAgreement[], fallback: 
   };
   next.id = options.id; next.label = `Acuerdo ${agreements.length + 1}`;
   next.effective_from = options.from; next.effective_until = null;
+  next.effective_from_history = false;
   next.source_accounts = structuredClone(options.purpose === "date" ? base.source_accounts : options.sourceAccounts);
   const previousDay = new Date(`${options.from}T00:00:00Z`); previousDay.setUTCDate(previousDay.getUTCDate() - 1);
   const result = agreements.map(item => options.purpose === "date" && item.id === base.id && (!item.effective_until || periodBoundary(item.effective_until, true)! >= options.from)

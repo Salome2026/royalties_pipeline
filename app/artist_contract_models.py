@@ -52,6 +52,8 @@ def propose_artist_model(split: dict, templates: list[dict], artists: list[str],
         agreement.update(id=f"artist-{model['number']}", label=model["sublabel"],
             effective_from=target.get("effective_from"), effective_until=target.get("effective_until"),
             source_accounts=deepcopy(model.get("source_accounts")), contract_number=model["number"], contract_version=model["version"])
+        if "effective_from_history" in target:
+            agreement["effective_from_history"] = target["effective_from_history"]
         agreements.append(agreement)
     result.update(agreements=agreements, has_contract=True, agreement_confirmed=False)
     return result, {"numbers": [row["number"] for row in eligible],

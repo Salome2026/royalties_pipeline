@@ -395,6 +395,7 @@ class MasterAgreement(BaseModel):
     owner_split_mode: Literal["percent", "equal"] = "percent"
     owners: list[MasterAgreementOwner] = Field(default_factory=list, max_length=12)
     effective_from: str | None = None
+    effective_from_history: bool = False
     effective_until: str | None = None
     allocation: MasterContractAllocation | None = None
 
@@ -9551,6 +9552,7 @@ def get_master_contract(
         "split": proposed,
         "participant_proposal": participant_proposal,
         "contract_changes_supported": changes_supported,
+        "contract_history_start_supported": True,
         "contract_change": change,
         "distribution_recipients_supported": True,
         "closed": saved["closed"] if saved else False,
