@@ -127,7 +127,7 @@ class MasterContractsPilotTests(unittest.TestCase):
         self.assertNotIn("transaction_month", client.sql)
         self.assertEqual(client.config.query_parameters[0].value, "ARDL12600006")
 
-    def test_default_from_is_first_statement_not_consumption_and_saved_dates_are_preserved(self) -> None:
+    def test_first_statement_is_evidence_and_saved_contractual_dates_are_preserved(self) -> None:
         catalog = pl.DataFrame([{"asset_isrc": "ARDL12600006", "track_title": "Tema",
                                  "amount_usd": 90.0, "isrc_amount_usd": 90.0, "first_transaction_month": "2026-01"}])
         monthly = [{"statement_month": "2026-03", "amount_usd": 90.0},
@@ -147,7 +147,7 @@ class MasterContractsPilotTests(unittest.TestCase):
                 patch.object(vpo_corp_api, "master_contract_statement_income", return_value=monthly) as income:
             result = vpo_corp_api.get_master_contract("ARDL12600006", x_vpo_username="tester")
             self.assertEqual(result["first_statement_date"], "2026-03-01")
-            self.assertEqual(result["split"]["agreements"][0]["effective_from"], "2026-03-01")
+            self.assertIsNone(result["split"]["agreements"][0]["effective_from"])
             self.assertEqual(result["statement_income"], monthly[:1])
             self.assertTrue(result["reports_effective"])
             self.assertTrue(result["pool_contracts_supported"])
@@ -477,8 +477,8 @@ class MasterContractsPilotTests(unittest.TestCase):
             self.assertEqual((fuga["first_sale_date"], fuga["first_sale_precision"]), ("2026-02-27", "day"))
             self.assertEqual((onerpm["first_sale_date"], onerpm["first_sale_precision"]), ("2026-03", "month"))
             proposal = suggested_split(fuga["artists"], first_statement_date="2026-04-01")
-            self.assertEqual(proposal["effective_from"], "2026-04-01")
-            self.assertEqual(proposal["agreements"][0]["effective_from"], "2026-04-01")
+            self.assertIsNone(proposal["effective_from"])
+            self.assertIsNone(proposal["agreements"][0]["effective_from"])
 
     def test_distributor_field_rules_do_not_promote_release_artists(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
