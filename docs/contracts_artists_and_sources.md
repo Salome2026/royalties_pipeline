@@ -138,6 +138,10 @@ El corte de lanzamiento de una obra clasifica el contrato que le corresponde;
 no es el comienzo del historial de ingresos cubierto por ese contrato.
 Las fichas nuevas dejan esa elección pendiente: el primer statement sigue
 visible como evidencia, pero ya no se copia como inicio contractual propuesto.
+El aviso de cierre distingue un inicio pendiente de un reparto incompleto e
+identifica los porcentajes vacíos y la cuenta correspondiente. Un porcentaje
+vacío no equivale a cero; un acuerdo desde el comienzo del historial no necesita
+otra fecha para cerrar. Este aviso conserva las validaciones de cierre existentes.
 
 Cada acuerdo puede alcanzar todas las distribuidoras/cuentas, como antes,
 o pares explícitos `source`/`account`. La ausencia de `source_accounts`

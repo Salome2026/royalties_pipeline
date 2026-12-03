@@ -19,6 +19,7 @@ import { UnidentifiedIncomeTable, type UnidentifiedIncome } from "./Unidentified
 import { AssociateIncomeDialog } from "./AssociateIncomeDialog";
 import { BulkContractsPanel } from "./BulkContractsPanel";
 import { simpleMasterAgreement, agreementAllocation, allocationTotals, contractErrors, repartition, type Allocation, type StatementIncome } from "./contractLogic";
+import { agreementCompletionIssues } from "./agreementCompletion";
 
 export type Split = Allocation & {
   code_association_overrides?: AssociationChoice[] | null;
@@ -241,6 +242,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
     ...(detail?.distribution_recipients_supported !== true && agreements.some(agreement => agreement.distribution_recipients != null)
       ? ["La version del servicio no admite estos destinatarios. Volve a abrir la ficha antes de guardar."] : [])] : [];
   const associationsIncomplete = associationValidation.loading || !!associationValidation.error || associationValidation.pending > 0;
+  const completionIssues = draft ? agreementCompletionIssues(agreements, draft) : [];
 
   function returnToList() {
     if (dirty && !window.confirm("Hay cambios sin guardar. ¿Volver al catálogo?")) return;
@@ -493,7 +495,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
               </label>
               <details className={styles.agreementName}><summary>Notas del tema</summary><label className={styles.notesLabel}>Notas del acuerdo<textarea disabled={!canEditCurrent} rows={3} value={draft.notes} onChange={(event) => updateDraft({ notes: event.target.value })} /></label></details>
               <p className={styles.sheetPending} role="status">{associationValidation.loading ? "Verificando códigos asociados..." : associationValidation.error || (associationValidation.pending ? `${associationValidation.pending} códigos por validar.`
-                : agreements.some(item => (!item.effective_from && !item.effective_from_history) || !repartition(item, agreementAllocation(item, draft))) ? "Falta completar las vigencias o las participaciones de los acuerdos."
+                : completionIssues.length ? completionIssues.join(" ")
                 : !draft.agreement_confirmed ? "Falta confirmar el acuerdo y los porcentajes." : preparingChange ? "Cambio completo y códigos validados. Podés confirmar y aplicar el cambio." : closed ? "Reparto cerrado." : "Reparto completo y códigos validados. Podés cerrar la ficha.")}</p>
               {detail.updated_at && <p className={styles.auditLine}>Último guardado: {detail.updated_at} por {detail.updated_by || "-"}.</p>}
               <div className={styles.actions}>
