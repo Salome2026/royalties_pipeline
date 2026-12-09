@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import re
 import os
+import time
+import json
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import lru_cache
+from threading import Lock
 from typing import Any, Iterable
 
 from google.cloud import bigquery
@@ -413,27 +417,124 @@ def is_query_budget_exceeded(exc: Exception) -> bool:
             or "Query exceeded limit for bytes billed" in str(exc))
 
 
+def _bounded_dashboard_result(sql: str, config: bigquery.QueryJobConfig, client: bigquery.Client,
+                              location: str, deadline: float) -> list[dict]:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("El dashboard superó el tiempo de consulta.")
+    bounded_config = bigquery.QueryJobConfig.from_api_repr(config.to_api_repr())
+    bounded_config.job_timeout_ms = max(1, min(45_000, int(remaining * 1000)))
+    job = client.query(sql, job_config=bounded_config, location=location)
+    try:
+        return [dict(row.items()) for row in job.result(timeout=max(.001, deadline - time.monotonic()))]
+    except TimeoutError:
+        job.cancel()
+        raise
+
+
+def _dashboard_selection(sql: str, config: bigquery.QueryJobConfig, client: bigquery.Client,
+                         location: str, deadline: float) -> dict:
+    """Find matching months with the same filters, without a full-history text scan."""
+    option_prefix = sql[:sql.index("\nbase AS (")].rstrip().removesuffix(",")
+    option_prefix = option_prefix.replace(" AS period_month\n  FROM",
+        " AS period_month, statement_month AS scan_statement_month\n  FROM", 1)
+    candidate = """period_month IS NOT NULL
+      AND (@source IS NULL OR source = @source)
+      AND (@account IS NULL OR account = @account)
+      AND (@start_month IS NULL OR period_month >= @start_month)
+      AND (@end_month IS NULL OR period_month <= @end_month)"""
+    # Options retain their original scope. Only candidate partitions use the form filters.
+    metadata_sql = option_prefix + f"""
+SELECT ARRAY_AGG(DISTINCT TO_JSON_STRING(STRUCT(source, account))) AS source_accounts,
+  MIN(period_month) AS first_month, MAX(period_month) AS last_month,
+  ARRAY_AGG(DISTINCT IF({candidate}, scan_statement_month, NULL) IGNORE NULLS) AS statements,
+  COUNTIF(({candidate}) AND scan_statement_month IS NULL) > 0 AS undated
+FROM option_base
+"""
+    metadata = _bounded_dashboard_result(metadata_sql, config, client, location, deadline)[0]
+    parameters = {parameter.name: parameter.value for parameter in config.query_parameters
+                  if isinstance(parameter, bigquery.ScalarQueryParameter)}
+    filtered_prefix = sql[:sql.index("\navailable_months AS (")].rstrip().removesuffix(",")
+    statement_period = "\n    statement_month AS period_month," in filtered_prefix
+    all_months = parameters["use_all_months"]
+    month_limit = int(parameters["month_limit"])
+    matches: set[tuple] = set()
+    partitioned = False
+    selection_lock = Lock()
+
+    def enough() -> bool:
+        # Consumption months may occur in any statement partition, including later ones.
+        return statement_period and not all_months and len({period for period, _ in matches}) >= month_limit
+
+    def collect(days: list, *, undated: bool = False) -> None:
+        nonlocal partitioned
+        window = ("statement_month IS NULL" if undated else
+                  f"statement_month BETWEEN DATE '{min(days).isoformat()}' AND DATE '{max(days).isoformat()}'")
+        bounded = filtered_prefix.replace("WHERE release_id = @release_id AND",
+            f"WHERE release_id = @release_id AND ({window}) AND", 1)
+        query = bounded + "\nSELECT DISTINCT period_month, scan_statement_month FROM filtered"
+        try:
+            rows = _bounded_dashboard_result(query, config, client, location, deadline)
+        except GoogleAPICallError as exc:
+            if not is_query_budget_exceeded(exc) or undated or len(days) <= 1:
+                raise
+            with selection_lock:
+                partitioned = True
+            ordered = sorted(days, reverse=True)
+            middle = (len(ordered) + 1) // 2
+            for chunk in (ordered[:middle], ordered[middle:]):
+                collect(chunk)
+                if enough():
+                    break
+        else:
+            with selection_lock:
+                matches.update((row["period_month"], row["scan_statement_month"]) for row in rows)
+
+    years: dict[int, list] = {}
+    for day in metadata["statements"] or []:
+        years.setdefault(day.year, []).append(day)
+    if all_months or not statement_period:
+        # Every candidate year is required in these modes. Only their small month
+        # inventories run concurrently; financial rows are still aggregated once.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            pending = [pool.submit(collect, days) for _, days in sorted(years.items(), reverse=True)]
+            if metadata["undated"]:
+                pending.append(pool.submit(collect, [], undated=True))
+            for future in pending:
+                future.result()
+    else:
+        for _, days in sorted(years.items(), reverse=True):
+            collect(days)
+            if enough():
+                break
+        if metadata["undated"]:
+            collect([], undated=True)
+    months = sorted({period for period, _ in matches}, reverse=True)
+    selected = set(months if all_months else months[:month_limit])
+    pairs = [json.loads(pair) for pair in metadata["source_accounts"] or []]
+    return {"source_accounts": sorted((pair for pair in pairs
+                if pair["source"] is not None and pair["account"] is not None),
+                key=lambda pair: (pair["source"], pair["account"])),
+        "first_month": metadata["first_month"], "last_month": metadata["last_month"],
+        "months": sorted(selected),
+        "statements": sorted({statement for period, statement in matches if period in selected and statement is not None}),
+        "undated": any(statement is None and period in selected for period, statement in matches),
+        "partitioned": partitioned}
+
+
 def bounded_dashboard_rows(sql: str, config: bigquery.QueryJobConfig, client: bigquery.Client, location: str,
-                           *, selection=None, monthly: bool = False) -> list[dict]:
+                           *, selection=None, monthly: bool = False, deadline: float | None = None) -> list[dict]:
     """Keep the byte guard: discover the exact scope, read partitions, aggregate once."""
     # These boundaries belong to dashboard_sql, never to caller-supplied SQL.
     filtered_prefix = sql[:sql.index("\navailable_months AS (")].rstrip().removesuffix(",")
-    scoped_prefix = sql[:sql.index("\ntotals AS (")].rstrip().removesuffix(",")
-    discovery_sql = scoped_prefix + """
-SELECT
-  ARRAY(SELECT DISTINCT AS STRUCT source, account FROM option_base
-    WHERE source IS NOT NULL AND account IS NOT NULL ORDER BY source, account) AS source_accounts,
-  (SELECT MIN(period_month) FROM option_base WHERE period_month IS NOT NULL) AS first_month,
-  (SELECT MAX(period_month) FROM option_base WHERE period_month IS NOT NULL) AS last_month,
-  ARRAY(SELECT period_month FROM selected_months ORDER BY period_month) AS months,
-  ARRAY(SELECT DISTINCT scan_statement_month FROM scoped
-    WHERE scan_statement_month IS NOT NULL ORDER BY scan_statement_month) AS statements,
-  EXISTS(SELECT 1 FROM scoped WHERE scan_statement_month IS NULL) AS undated
-"""
+    # Leave time for the web proxy's 60-second deadline; each BQ job still has 45 seconds.
+    deadline = deadline if deadline is not None else time.monotonic() + 50
     if selection is None:
-        selection = next(iter(client.query(discovery_sql, job_config=config, location=location).result()))
+        selection = _dashboard_selection(sql, config, client, location, deadline)
+    monthly = monthly or selection.get("partitioned", False)
     partitions = {}
     for value in selection["statements"]:
+        # Script statements share a byte budget: keep room for the remaining inserts.
         key = (value.year, value.month if monthly else 0)
         partitions.setdefault(key, []).append(value)
     windows = [f"statement_month BETWEEN DATE '{min(days).isoformat()}' AND DATE '{max(days).isoformat()}'"
@@ -457,11 +558,11 @@ selected_months AS (SELECT DISTINCT period_month FROM scoped),
     bounded_config.query_parameters = [*config.query_parameters,
         bigquery.ArrayQueryParameter("selected_months", "DATE", list(selection["months"]))]
     try:
-        rows = [dict(row.items()) for row in client.query("\n".join(statements), job_config=bounded_config, location=location).result()]
+        rows = _bounded_dashboard_result("\n".join(statements), bounded_config, client, location, deadline)
     except GoogleAPICallError as exc:
         if monthly or not is_query_budget_exceeded(exc):
             raise
-        return bounded_dashboard_rows(sql, config, client, location, selection=selection, monthly=True)
+        return bounded_dashboard_rows(sql, config, client, location, selection=selection, monthly=True, deadline=deadline)
     rows = [row for row in rows if row["section"] not in {"option_pair", "option_bounds"}]
     if "WHERE section IN ('ranking', 'totals', 'selected_month')" not in sql:
         columns = "section category name source account month amount_usd units row_count artists titles month_count source_count account_count first_month last_month".split()
@@ -490,6 +591,7 @@ def query_rows(
     client: bigquery.Client | None = None,
     full_catalog_rankings: bool = False,
 ) -> list[dict[str, Any]]:
+    deadline = time.monotonic() + 50
     query_client = client or dashboard_client(project, location)
     config = bigquery.QueryJobConfig(
         maximum_bytes_billed=maximum_bytes_billed,
@@ -513,7 +615,7 @@ def query_rows(
     except GoogleAPICallError as exc:
         if not is_query_budget_exceeded(exc):
             raise
-    return bounded_dashboard_rows(sql, config, query_client, location)
+    return bounded_dashboard_rows(sql, config, query_client, location, deadline=deadline)
 
 
 def royalty_detail_count_bigquery(

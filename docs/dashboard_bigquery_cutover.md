@@ -40,6 +40,22 @@ a inferir como parte de esta reparacion de columnas.
   Parquet pesado del servicio. Tampoco se usa ese respaldo ante un límite de
   tiempo o recursos. Las consultas sin palabras clave evitan leer el texto de
   búsqueda que no necesitan.
+- La selección de meses también respeta ese límite. Primero se leen las opciones
+  y particiones candidatas sin texto de búsqueda; luego se encuentran los meses
+  coincidentes por año y, si hace falta, en bloques menores hasta el statement.
+  Los bloques se dividen por mitades para evitar una consulta por cada mes
+  cuando caben varios juntos. Para últimos 6/12 meses
+  de statement se detiene al completar los meses coincidentes; por consumo se
+  revisan todas las particiones candidatas, incluidos statements sin fecha.
+  Cuando se necesita todo el historial o se filtra por consumo, los inventarios
+  de meses de hasta tres años se consultan en paralelo, con los mismos límites.
+  El cálculo final agrega todas las filas seleccionadas juntas. Un mes que no
+  se puede leer produce error, nunca una respuesta con ingresos incompletos.
+  La selección y el cálculo comparten un plazo de 50 segundos, dentro del
+  límite web de 60. Cada consulta conserva su máximo de 45 segundos; se cancela
+  la consulta pendiente al agotar el plazo común. Si la selección necesitó
+  bloques menores, el materializado financiero usa statements individuales
+  para conservar margen dentro del presupuesto compartido del script.
 - La consulta analítica tiene un límite de ejecución de 45 segundos. La ruta web
   corta la espera a los 60 segundos y la pantalla a los 65, mostrando un error
   reintentable en lugar de conservar indefinidamente «Calculando».
