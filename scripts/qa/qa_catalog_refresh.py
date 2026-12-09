@@ -157,6 +157,7 @@ class CatalogRefreshTests(unittest.TestCase):
             pl.DataFrame({"catalog_key": ["ISRC:ARAAA2600001", "ISRC:ARAAA2600002"],
                           "asset_isrc": ["ARAAA2600001", "ARAAA2600002"]}).write_parquet(catalog)
             with patch.dict("os.environ", {"VPO_CATALOG_STATUS_PATH": str(status), "VPO_CATALOG_MASTER_PATH": str(catalog)}), \
+                 patch.object(api, "BASE", root), \
                  patch("scripts.lib.catalog_report_filter.load_distributor_policy_document", return_value={"entries": [{"source": "test", "account": "test", "sheet_rules": {"": {"catalog_view": True, "statement_view": True, "revenue_basis": "generation"}}}]}), \
                  patch("lib.catalog_report_filter.load_distributor_policy_document", return_value={"entries": [{"source": "test", "account": "test", "sheet_rules": {"": {"catalog_view": True, "statement_view": True, "revenue_basis": "generation"}}}]}):
                 for active, expected in [(False, 10.50), (True, 35.75), (False, 10.50)]:
