@@ -31,6 +31,19 @@ a inferir como parte de esta reparacion de columnas.
 - `/health/ready` expone la configuracion activa del dashboard.
 - Los logs `royalties_dashboard_backend` registran resultado, latencia y tipo
   de error sin guardar filtros ni datos del usuario.
+- Cada versión conciliada del catálogo publica también su tabla física
+  `royalty_catalog_snapshot_<identidad>`, particionada por statement. El puntero
+  `catalog_dashboard_ready.json` identifica esa tabla junto con la generación
+  inmutable de su Parquet. El dashboard consulta esa versión completa; la tabla
+  histórica y los reportes congelados se conservan. Así las copias anteriores
+  no inflan el presupuesto estimado de una búsqueda actual.
+- El Job de catálogo carga la tabla desde el mismo Parquet preparado y verifica
+  filas, importes, unidades y filas económicas antes de publicar el puntero.
+  Una versión existente puede materializarse con `python -m app.catalog_refresh
+  --ensure-dashboard-snapshot`: lee exclusivamente el Parquet ya publicado con
+  su generación fija, compara todas las columnas mediante conteos y dos huellas
+  por partición, y actualiza el puntero con control de concurrencia. Esa tarea
+  no abre Contratos ni vuelve a procesar crudos o asociaciones.
 - Si una consulta alcanza el límite de bytes, se descubren primero los meses
   exactos que corresponden a sus filtros. BigQuery lee las particiones de esos
   statements en bloques anuales y, si hace falta, mensuales. Los resultados

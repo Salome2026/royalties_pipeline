@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 
@@ -55,7 +56,141 @@ def snapshot_id(release_id: str, generation: str) -> str:
 
 
 def validation_sql(table: str, refresh_id: str) -> str:
-    return f"SELECT COUNT(*) AS row_count, COALESCE(SUM(amount_usd),0) AS amount FROM `{table}` WHERE release_id = '{refresh_id}'"
+    return (f"SELECT COUNT(*) AS row_count, COALESCE(SUM(amount_usd),0) AS amount, "
+            f"COALESCE(SUM(units),0) AS units, COALESCE(SUM(raw_rows),0) AS raw_rows "
+            f"FROM `{table}` WHERE release_id = '{refresh_id}'")
+
+
+def dashboard_snapshot_table(project: str, dataset: str, refresh_id: str) -> str:
+    if not re.fullmatch(r"catalog-[a-f0-9]{24}", refresh_id):
+        raise ValueError("La versión del catálogo no identifica un snapshot válido.")
+    return f"{project}.{dataset}.royalty_catalog_snapshot_{refresh_id[8:]}"
+
+
+def dashboard_metrics(path) -> tuple:
+    import polars as pl
+    return pl.scan_parquet(path).select(pl.len(), pl.col("amount_usd").sum(),
+        pl.col("units").sum(), pl.col("raw_rows").sum()).collect().row(0)
+
+
+def verify_dashboard_metrics(actual: dict, expected: tuple) -> None:
+    if (int(actual["row_count"]) != expected[0]
+            or abs(float(actual["amount"] or 0) - float(expected[1] or 0)) > .01
+            or abs(float(actual["units"] or 0) - float(expected[2] or 0)) > .0001
+            or int(actual["raw_rows"] or 0) != int(expected[3] or 0)):
+        raise RuntimeError("El snapshot del dashboard no conserva importes, unidades y filas.")
+
+
+def checked_dashboard_metrics(bq, table: str, refresh_id: str, location: str) -> dict:
+    from google.cloud import bigquery
+    config = bigquery.QueryJobConfig(maximum_bytes_billed=5_000_000_000, job_timeout_ms=45_000)
+    return dict(next(iter(bq.query(validation_sql(table, refresh_id), location=location, job_config=config).result())))
+
+
+def publish_dashboard_snapshot(bq, prepared, refresh_id: str, *, project: str, dataset: str,
+                               location: str, expected: tuple) -> str:
+    """Publish one immutable physical release; leave the historical table intact."""
+    from google.cloud import bigquery
+    table = dashboard_snapshot_table(project, dataset, refresh_id)
+    try:
+        metadata = bq.get_table(table)
+    except NotFound:
+        config = bigquery.LoadJobConfig(source_format="PARQUET", write_disposition="WRITE_EMPTY",
+            time_partitioning=bigquery.TimePartitioning(type_="DAY", field="statement_month"),
+            clustering_fields=["release_id", "source", "account", "artist"])
+        with prepared.open("rb") as stream:
+            bq.load_table_from_file(stream, table, location=location, job_config=config).result()
+        metadata = bq.get_table(table)
+    if metadata.expires is not None:
+        metadata.expires = None
+        bq.update_table(metadata, ["expires"])
+    verify_dashboard_metrics(checked_dashboard_metrics(bq, table, refresh_id, location), expected)
+    return table
+
+
+def verify_dashboard_rows(bq, historical: str, snapshot: str, refresh_id: str, location: str) -> None:
+    """Compare the complete row multiset, including native identifiers and classifications."""
+    from concurrent.futures import ThreadPoolExecutor
+    from google.cloud import bigquery
+    from app.bigquery_dashboard import is_query_budget_exceeded
+    from google.api_core.exceptions import GoogleAPICallError
+    fields = [(field.name, field.field_type) for field in bq.get_table(historical).schema]
+    if set(fields) != {(field.name, field.field_type) for field in bq.get_table(snapshot).schema}:
+        raise RuntimeError("El snapshot del dashboard no conserva las columnas publicadas.")
+    if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name, _ in fields):
+        raise RuntimeError("El dashboard contiene una columna no reconocida.")
+    columns = ", ".join(f"r.`{name}` AS `{name}`" for name, _ in fields)
+    fingerprint = f"FARM_FINGERPRINT(TO_JSON_STRING(STRUCT({columns})))"
+    def config():
+        return bigquery.QueryJobConfig(maximum_bytes_billed=5_000_000_000, job_timeout_ms=45_000)
+    days = [row["statement_month"] for row in bq.query(
+        f"SELECT DISTINCT statement_month FROM `{historical}` WHERE release_id='{refresh_id}'",
+        job_config=config(), location=location).result()]
+    years = {}
+    for day in days:
+        years.setdefault(day.year if day is not None else None, []).append(day)
+    def compare(group):
+        window = ("statement_month IS NULL" if group == [None] else
+            f"statement_month BETWEEN DATE '{min(group).isoformat()}' AND DATE '{max(group).isoformat()}'")
+        query = " UNION ALL ".join(
+            f"SELECT '{side}' AS side, COUNT(*) AS row_count, "
+            f"COALESCE(BIT_XOR({fingerprint}),0) AS hash_xor, "
+            f"COALESCE(SUM(CAST({fingerprint} AS BIGNUMERIC)),0) AS hash_sum "
+            f"FROM `{table}` r WHERE release_id='{refresh_id}' AND ({window})"
+            for side, table in [("historical", historical), ("snapshot", snapshot)])
+        try:
+            results = list(bq.query(query, job_config=config(), location=location).result())
+        except GoogleAPICallError as exc:
+            if not is_query_budget_exceeded(exc) or len(group) <= 1:
+                raise
+            middle = len(group) // 2
+            ordered = sorted(group)
+            compare(ordered[:middle])
+            compare(ordered[middle:])
+        else:
+            values = {row["side"]: (row["row_count"], row["hash_xor"], row["hash_sum"]) for row in results}
+            if values.get("historical") != values.get("snapshot") or len(values) != 2:
+                raise RuntimeError("El snapshot del dashboard no conserva el detalle publicado.")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(compare, years.values()))
+
+
+def ensure_ready_dashboard_snapshot(*, client=None, bq=None) -> dict:
+    """Backfill a ready snapshot from its pinned Parquet, without reviewing contracts."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from google.cloud import bigquery
+    from scripts.load_bigquery_release import build_dashboard
+    client = client or storage.Client()
+    bq = bq or bigquery.Client(project=os.environ.get("VPO_BIGQUERY_PROJECT", "vpo-corp-royalties"))
+    dataset = os.environ.get("VPO_BIGQUERY_DATASET", "royalties_analytics")
+    location = os.environ.get("VPO_BIGQUERY_LOCATION", "US")
+    pointer = bucket(client).blob(object_name("catalog_dashboard_ready.json"))
+    pointer.reload()
+    pointer_generation = int(pointer.generation)
+    ready = json.loads(pointer.download_as_bytes(if_generation_match=pointer_generation))
+    refresh_id = ready["dashboard_release_id"]
+    table = dashboard_snapshot_table(bq.project, dataset, refresh_id)
+    if ready.get("dashboard_table") == table:
+        return ready
+    with TemporaryDirectory(prefix="dashboard-snapshot-") as directory:
+        root = Path(directory)
+        summary, prepared = root / "dashboard.parquet", root / "rankings.parquet"
+        bucket(client).blob(ready["summary_object"], generation=int(ready["summary_generation"])).download_to_filename(str(summary))
+        build_dashboard(summary, prepared, refresh_id)
+        expected = dashboard_metrics(prepared)
+        if expected[0] != int(ready["rows"]):
+            raise RuntimeError("El Parquet publicado no conserva las filas del dashboard.")
+        historical = f"{bq.project}.{dataset}.royalty_catalog_dashboard"
+        verify_dashboard_metrics(checked_dashboard_metrics(bq, historical, refresh_id, location), expected)
+        publish_dashboard_snapshot(bq, prepared, refresh_id, project=bq.project, dataset=dataset,
+            location=location, expected=expected)
+        verify_dashboard_rows(bq, historical, table, refresh_id, location)
+    ready = {**ready, "dashboard_table": table}
+    pointer.upload_from_string(json.dumps(ready), content_type="application/json", if_generation_match=pointer_generation)
+    print(json.dumps({"event": "dashboard_snapshot_ready", "release_id": refresh_id, "table": table,
+        "rows": expected[0], "amount": expected[1], "units": expected[2], "raw_rows": expected[3]}), flush=True)
+    return ready
 
 
 def dashboard_state(client=None) -> dict:
@@ -197,6 +332,8 @@ def run_refresh() -> None:
                 review_published_release(client, manifest)
                 _, status = select_dashboard_release(release, state)
                 if status == "ready":
+                    if not (state.get("ready") or {}).get("dashboard_table"):
+                        ensure_ready_dashboard_snapshot(client=client, bq=bq)
                     # An event may have arrived while this worker held the lock.
                     # Its other execution exits; this worker must pick up the latest release.
                     latest = read_json("release_manifest.json", client).get("release_id")
@@ -224,8 +361,7 @@ def run_refresh() -> None:
                     )
                     prepared = root / "rankings.parquet"
                     build_dashboard(summary, prepared, refresh_id)
-                    import polars as pl
-                    expected = pl.scan_parquet(prepared).select(pl.len().alias("rows"), pl.col("amount_usd").sum().alias("amount")).collect().row(0)
+                    expected = dashboard_metrics(prepared)
                     stage = f"{project}.catalog_refresh_work._{refresh_id.replace('-', '_')}"
                     try:
                         with prepared.open("rb") as stream:
@@ -237,20 +373,21 @@ INSERT INTO `{table}` ({columns}) SELECT {columns} FROM `{stage}`;
 COMMIT TRANSACTION;""", location=location).result()
                     finally:
                         bq.delete_table(stage, not_found_ok=True)
-                    checked = next(iter(bq.query(validation_sql(table, refresh_id), location=location).result()))
-                    if int(checked["row_count"]) != expected[0] or abs(float(checked["amount"]) - float(expected[1] or 0)) > .01:
-                        raise RuntimeError("La actualizacion del catalogo no concilia con BigQuery.")
+                    verify_dashboard_metrics(checked_dashboard_metrics(bq, table, refresh_id, location), expected)
                     # A change made during this build is processed on the next iteration.
                     if catalog_generation(client) != generation:
                         continue
                     current = next(iter(bq.query(f"SELECT release_id FROM `{project}.{dataset}.current_release`", location=location).result()))["release_id"]
                     if current != release:
                         continue
+                    snapshot_table = publish_dashboard_snapshot(bq, prepared, refresh_id,
+                        project=project, dataset=dataset, location=location, expected=expected)
                     target = bucket(client).blob(object_name(f"catalog_refresh/{refresh_id}/dashboard.parquet"))
                     target.upload_from_filename(str(summary))
                     ready = {"base_release_id": release, "catalog_generation": generation,
                              "dashboard_release_id": refresh_id, "summary_object": target.name,
                              "summary_generation": str(target.generation), "rows": expected[0],
+                             "dashboard_table": snapshot_table,
                              "updated_at": datetime.now(timezone.utc).isoformat()}
                     bucket(client).blob(object_name("catalog_dashboard_ready.json")).upload_from_string(json.dumps(ready), content_type="application/json")
                     print(json.dumps({"event": "catalog_refresh_completed", **ready}), flush=True)
@@ -265,4 +402,10 @@ COMMIT TRANSACTION;""", location=location).result()
 
 
 if __name__ == "__main__":
-    run_refresh()
+    import sys
+    if sys.argv[1:] == ["--ensure-dashboard-snapshot"]:
+        ensure_ready_dashboard_snapshot()
+    elif not sys.argv[1:]:
+        run_refresh()
+    else:
+        raise SystemExit("Opción de actualización del catálogo no reconocida.")

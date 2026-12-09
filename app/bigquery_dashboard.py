@@ -94,6 +94,7 @@ def dashboard_sql(
     refreshed_catalog: bool = False,
     rank_page: RankPage | None = None,
     search_enabled: bool = True,
+    snapshot_table: str | None = None,
 ) -> str:
     if period_basis == "transaction_month":
         period_column = "transaction_month"
@@ -107,7 +108,7 @@ def dashboard_sql(
     output_filter = "WHERE section IN ('ranking', 'totals', 'selected_month')" if rank_page and rank_page.category else ""
     factor_sql = personalization_factor_sql(policy_document)
     table_name = "royalty_catalog_dashboard" if refreshed_catalog else "royalty_dashboard_rankings"
-    table = f"`{project}.{dataset}.{table_name}`"
+    table = f"`{snapshot_table or f'{project}.{dataset}.{table_name}'}`"
     search_sql = (r"REGEXP_REPLACE(NORMALIZE_AND_CASEFOLD(COALESCE(search_text, ''), NFD), r'\pM', '')"
                   if search_enabled else "''")
     ranking_unions = [
@@ -919,9 +920,15 @@ def royalties_dashboard_bigquery(
         raise RuntimeError("No hay una version analitica conciliada disponible.")
     dashboard_release = release["release_id"]
     refresh_status = "ready"
+    snapshot_table = None
     if catalog_state is not None:
-        from app.catalog_refresh import select_dashboard_release
+        from app.catalog_refresh import select_dashboard_release, dashboard_snapshot_table
         dashboard_release, refresh_status = select_dashboard_release(dashboard_release, catalog_state)
+        ready = catalog_state.get("ready") or {}
+        if dashboard_release == ready.get("dashboard_release_id") and ready.get("dashboard_table"):
+            snapshot_table = dashboard_snapshot_table(project, dataset, dashboard_release)
+            if ready["dashboard_table"] != snapshot_table:
+                raise RuntimeError("La tabla del dashboard no corresponde a su versión publicada.")
     sql = dashboard_sql(
         project=project,
         dataset=dataset,
@@ -930,6 +937,7 @@ def royalties_dashboard_bigquery(
         refreshed_catalog=dashboard_release != release["release_id"],
         rank_page=rank_page,
         search_enabled=bool(search_tokens),
+        snapshot_table=snapshot_table,
     )
     rows = query_rows(
         sql=sql,

@@ -1,16 +1,116 @@
 import tempfile
+import json
+import shutil
 import unittest
+from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import polars as pl
 
-from app.catalog_refresh import select_dashboard_release, snapshot_id, receive_change_event
+from app.catalog_refresh import (select_dashboard_release, snapshot_id, receive_change_event,
+    dashboard_snapshot_table, verify_dashboard_metrics, publish_dashboard_snapshot,
+    ensure_ready_dashboard_snapshot, verify_dashboard_rows)
+from google.api_core.exceptions import NotFound, InternalServerError
 from fastapi import HTTPException
 from app import vpo_corp_api as api
 
 
 class CatalogRefreshTests(unittest.TestCase):
+    def test_snapshot_requires_every_financial_quantity_to_match(self):
+        expected = (2, 25.25, 7, 11)
+        actual = {"row_count": 2, "amount": 25.25, "units": 7, "raw_rows": 11}
+        verify_dashboard_metrics(actual, expected)
+        for key in actual:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                verify_dashboard_metrics({**actual, key: actual[key] + 1}, expected)
+        with self.assertRaises(ValueError):
+            dashboard_snapshot_table("test", "dataset", "not-an-immutable-release")
+
+    def test_snapshot_load_is_immutable_and_partitioned(self):
+        class Job:
+            def __init__(self, rows=()): self.rows = rows
+            def result(self): return self.rows
+        class Client:
+            def __init__(self): self.loaded = False; self.loads = []
+            def get_table(self, table):
+                if not self.loaded: raise NotFound("missing")
+                return SimpleNamespace(expires=None)
+            def load_table_from_file(self, stream, table, **kwargs):
+                self.loaded = True
+                self.loads.append((stream.read(), table, kwargs["job_config"]))
+                return Job()
+            def query(self, sql, **kwargs):
+                self.config = kwargs["job_config"]
+                return Job([{"row_count": 2, "amount": 25.25, "units": 7, "raw_rows": 11}])
+        with tempfile.TemporaryDirectory() as directory:
+            prepared = Path(directory) / "ready.parquet"
+            prepared.write_bytes(b"immutable prepared input")
+            client = Client()
+            for _ in range(2):
+                table = publish_dashboard_snapshot(client, prepared, "catalog-" + "a" * 24,
+                    project="test", dataset="dataset", location="US", expected=(2, 25.25, 7, 11))
+            self.assertEqual(len(client.loads), 1)
+            self.assertEqual(client.loads[0][1], table)
+            config = client.loads[0][2]
+            self.assertEqual(config.write_disposition, "WRITE_EMPTY")
+            self.assertEqual(config.time_partitioning.field, "statement_month")
+            self.assertEqual(client.config.maximum_bytes_billed, 5_000_000_000)
+
+    def test_ready_backfill_pins_source_and_pointer_without_contract_writes(self):
+        refresh = "catalog-" + "a" * 24
+        ready = {"base_release_id": "base", "catalog_generation": "1", "dashboard_release_id": refresh,
+                 "summary_object": "immutable/dashboard.parquet", "summary_generation": "7", "rows": 2}
+        audited = []
+        class Pointer:
+            generation = "42"
+            def reload(self): pass
+            def download_as_bytes(self, **kwargs):
+                assert kwargs["if_generation_match"] == 42
+                return json.dumps(ready).encode()
+            def upload_from_string(self, content, **kwargs):
+                assert audited and kwargs["if_generation_match"] == 42
+                self.saved = json.loads(content)
+        pointer = Pointer()
+        class Bucket:
+            def blob(self, name, **kwargs):
+                if name.endswith("catalog_dashboard_ready.json"): return pointer
+                assert name == ready["summary_object"] and kwargs["generation"] == 7
+                return SimpleNamespace(download_to_filename=lambda target: shutil.copyfile(source, target))
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.parquet"
+            pl.DataFrame({"amount_usd": [30.25, -5.0], "units": [3, 4], "raw_rows": [5, 6]}).write_parquet(source)
+            with patch.dict("os.environ", {"GCS_BUCKET": "test", "GCS_PREFIX": "marts", "VPO_BIGQUERY_DATASET": "dataset"}), \
+                 patch("scripts.load_bigquery_release.build_dashboard", side_effect=lambda s, t, r: shutil.copyfile(s, t)), \
+                 patch("app.catalog_refresh.checked_dashboard_metrics", return_value={"row_count": 2, "amount": 25.25, "units": 7, "raw_rows": 11}), \
+                 patch("app.catalog_refresh.publish_dashboard_snapshot") as publish, \
+                 patch("app.catalog_refresh.verify_dashboard_rows", side_effect=lambda *args: audited.append(True)), \
+                 patch("app.operational_db.operational_connect", side_effect=AssertionError("Contract storage must not be opened")):
+                result = ensure_ready_dashboard_snapshot(client=SimpleNamespace(bucket=lambda _: Bucket()), bq=SimpleNamespace(project="test"))
+            self.assertEqual({k: result[k] for k in ready}, ready)
+            self.assertEqual(result["dashboard_table"], dashboard_snapshot_table("test", "dataset", refresh))
+            self.assertEqual(pointer.saved, result)
+            self.assertEqual(publish.call_args.kwargs["expected"], (2, 25.25, 7, 11))
+
+    def test_detail_audit_detects_changes_with_equal_money_and_counts(self):
+        class Job:
+            def __init__(self, rows): self.rows = rows
+            def result(self): return self.rows
+        class Client:
+            def get_table(self, name):
+                return SimpleNamespace(schema=[SimpleNamespace(name="amount_usd", field_type="FLOAT")])
+            def query(self, sql, **kwargs):
+                assert kwargs["job_config"].maximum_bytes_billed == 5_000_000_000
+                if "SELECT DISTINCT statement_month" in sql:
+                    return Job([{"statement_month": date(2026, 1, 1)}, {"statement_month": date(2026, 11, 1)}])
+                if "2026-01-01' AND DATE '2026-11-01" in sql:
+                    raise InternalServerError("Query exceeded limit for bytes billed")
+                return Job([{"side": "historical", "row_count": 1, "hash_xor": 2, "hash_sum": 2},
+                            {"side": "snapshot", "row_count": 1, "hash_xor": 3, "hash_sum": 3}])
+        with self.assertRaisesRegex(RuntimeError, "detalle publicado"):
+            verify_dashboard_rows(Client(), "old", "new", "catalog-" + "a" * 24, "US")
+
     def test_durable_event_authentication_and_redelivery(self):
         environment = {"VPO_CATALOG_EVENT_AUDIENCE": "https://api/catalog/refresh-event",
                        "VPO_CATALOG_EVENT_SERVICE_ACCOUNT": "worker@example.test", "GCS_BUCKET": "bucket", "GCS_PREFIX": "marts"}

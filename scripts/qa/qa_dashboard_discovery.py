@@ -8,7 +8,7 @@ import unittest
 from google.api_core.exceptions import InternalServerError
 from google.cloud import bigquery
 
-from app.bigquery_dashboard import _bounded_dashboard_result, dashboard_sql, query_rows
+from app.bigquery_dashboard import _bounded_dashboard_result, dashboard_sql, query_rows, royalties_dashboard_bigquery
 
 
 def day(year, month):
@@ -73,6 +73,29 @@ class PartitionClient:
 
 
 class DashboardDiscoveryTests(unittest.TestCase):
+    def test_reader_uses_only_the_validated_physical_snapshot(self):
+        class Client:
+            def __init__(self):
+                self.calls = []
+            def query(self, sql, **kwargs):
+                self.calls.append((sql, kwargs["job_config"]))
+                return Job([{"release_id": "base"}]) if "SELECT release_id FROM" in sql else Job()
+        refresh = "catalog-" + "a" * 24
+        table = "test.analytics.royalty_catalog_snapshot_" + "a" * 24
+        ready = {"base_release_id": "base", "catalog_generation": "1",
+                 "dashboard_release_id": refresh, "dashboard_table": table}
+        client = Client()
+        result = royalties_dashboard_bigquery(policy_document={}, project="test", dataset="analytics",
+            catalog_state={"catalog_generation": "2", "ready": ready}, client=client)
+        self.assertEqual(result["catalog_refresh"]["status"], "pending")
+        self.assertIn(f"FROM `{table}`", client.calls[-1][0])
+        self.assertNotIn("royalty_catalog_dashboard`", client.calls[-1][0])
+        self.assertTrue(all(cfg.maximum_bytes_billed == 5_000_000_000 for _, cfg in client.calls))
+        ready["dashboard_table"] = "test.analytics.royalty_catalog_snapshot_" + "b" * 24
+        with self.assertRaisesRegex(RuntimeError, "versión publicada"):
+            royalties_dashboard_bigquery(policy_document={}, project="test", dataset="analytics",
+                catalog_state={"catalog_generation": "1", "ready": ready}, client=Client())
+
     def run_dashboard(self, client, *, basis="statement_period", all_months=False, limit=2):
         sql = dashboard_sql(project="test", dataset="analytics", period_basis=basis,
                             policy_document={}, refreshed_catalog=True)
