@@ -44,6 +44,15 @@ a inferir como parte de esta reparacion de columnas.
   su generación fija, compara todas las columnas mediante conteos y dos huellas
   por partición, y actualiza el puntero con control de concurrencia. Esa tarea
   no abre Contratos ni vuelve a procesar crudos o asociaciones.
+- El publicador `vpo-marts-publisher` necesita, además de sus permisos de lectura
+  y ejecución de consultas, el rol personalizado `vpoDashboardSnapshotPublisher`
+  sobre el dataset `royalties_analytics`. Ese rol contiene exclusivamente
+  `bigquery.tables.create`, `bigquery.tables.update` y
+  `bigquery.tables.updateData`, necesarios para cargar la tabla física y evitar
+  su vencimiento. No concede borrado ni administración de accesos. El rol se
+  vincula al dataset conservando sus entradas anteriores; no se asigna al
+  proyecto completo ni al Job de reportes. La ejecución de mantenimiento debe
+  finalizar correctamente antes de verificar el dashboard publicado.
 - Si una consulta alcanza el límite de bytes, se descubren primero los meses
   exactos que corresponden a sus filtros. BigQuery lee las particiones de esos
   statements en bloques anuales y, si hace falta, mensuales. Los resultados
