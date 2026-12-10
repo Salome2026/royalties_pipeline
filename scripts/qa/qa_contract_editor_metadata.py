@@ -45,7 +45,7 @@ class ContractEditorMetadataTests(unittest.TestCase):
             self.assertFalse(result['income_included'])
             self.assertEqual(result['first_statement_date'],'2026-07-01')
             self.assertEqual(result['statement_income'],[])
-            mocks['master_contract_catalog'].assert_called_once_with({},include_income=False)
+            mocks['master_contract_catalog'].assert_called_once_with({},include_income=False,video_roots={})
             mocks['require_master_contract_user'].assert_called_once_with(unittest.mock.ANY,'reader','access')
 
     def test_get_metadata_never_bypasses_contract_permission(self):
