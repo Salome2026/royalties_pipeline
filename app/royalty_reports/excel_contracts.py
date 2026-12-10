@@ -128,6 +128,11 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
     if scope not in {"all", "matching"}:
         raise ValueError("La seleccion de participantes del Excel no es valida.")
     contracts = {row["isrc"]: row for row in snapshot["contracts"]}
+    # Statement credits can contain entire video titles or promotional text.
+    # Only names declared in the frozen contracts may become reparto headers;
+    # declared zero-share participants remain eligible regardless of the income.
+    contractual_names = {beneficiary_key(name) for saved in contracts.values()
+                         for name in _contract_names(saved.get("split") or {})}
     catalog = defaultdict(list)
     structured_credits = defaultdict(list)
     for row in snapshot["catalog"]:
@@ -204,6 +209,7 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
                 combined = defaultdict(float)
                 for share in shares:
                     key = next(iter(register([share["artist"]])))
+                    contractual_names.add(key)
                     row_keys.add(key)
                     combined[key] += float(share["percent"]) / 100
                 for key, percent in combined.items():
@@ -221,7 +227,8 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
                     None if abs(amounts[key]) > 1e-12 else next(iter(rates[key])) if len(rates[key]) == 1 else None)
                 cells[key] = (percentage, amounts[key])
         results.append(cells)
-    names = sorted(registry, key=lambda key: (key != "indyana", key))
+    names = sorted((key for key in registry if key in contractual_names),
+                   key=lambda key: (key != "indyana", key))
     if scope == "matching":
         from scripts.lib.text_search import normalize_search_text
         import re

@@ -47,6 +47,7 @@ steps:
       - scripts.qa.qa_contract_source_models
       - scripts.qa.qa_artist_contract_library
       - scripts.qa.qa_report_keyword_associations
+      - scripts.qa.qa_excel_contracts
       - scripts.qa.qa_contract_text_reference
       - scripts.qa.qa_distributor_adjustment
       - -q

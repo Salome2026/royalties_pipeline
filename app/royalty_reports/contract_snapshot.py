@@ -126,12 +126,44 @@ def contract_artist_names(contracts: list[dict], catalog: list[dict]) -> list[st
     return sorted([name for key, name in names.items() if key], key=artist_key)
 
 
+def confirmed_participant_exclusions(artists: list[str], contracts: list[dict]) -> dict[str, list[str]]:
+    """Keep explicit membership decisions, independently of percentages or closure.
+
+    A conflicting allocation or a named beneficiary prevents a global exclusion.
+    Missing membership data is not evidence that an artist does not participate.
+    """
+    from app.master_contract_participants import EXCLUSIONS, allocations, names
+
+    selected = {artist_key(name): name for name in artists}
+    result = {}
+    for saved in contracts:
+        split = saved.get("split") or {}
+        decisions = []
+        represented = set()
+        for _, allocation in allocations(split):
+            represented.update(artist_key(name) for name in names(allocation))
+            for item in [{"rule": allocation.get("principal_rule")}, *(allocation.get("participants") or [])]:
+                rule = item.get("rule") or {}
+                represented.update(artist_key(part["name"]) for part in rule.get("beneficiaries") or [] if part.get("name"))
+                if rule.get("retained_recipient"):
+                    represented.add(artist_key(rule["retained_recipient"]))
+            decisions.append({artist_key(name) for name in allocation.get(EXCLUSIONS) or []})
+        represented.update(artist_key(owner["name"]) for agreement in split.get("agreements") or []
+                           for owner in agreement.get("owners") or [] if owner.get("name"))
+        excluded = set.intersection(*decisions) - represented if decisions else set()
+        values = [name for key, name in selected.items() if key in excluded]
+        if values:
+            result[saved["isrc"]] = values
+    return result
+
+
 def freeze_contract_snapshot(artists: list[str], catalog: list[dict], contracts: list[dict]) -> dict:
     known = {artist_key(name): name for name in contract_artist_names(contracts, catalog)}
     if any(artist_key(name) not in known for name in artists):
         raise ValueError("Elegí artistas o proyectos del catálogo.")
     selected = list(dict.fromkeys(known[artist_key(name)] for name in artists))
     keys = {artist_key(name) for name in selected}
+    exclusions = confirmed_participant_exclusions(selected, contracts)
     by_isrc = {row["isrc"]: row for row in contracts}
     result = []
     for row in catalog:
@@ -139,11 +171,13 @@ def freeze_contract_snapshot(artists: list[str], catalog: list[dict], contracts:
         saved = by_isrc.get(row["isrc"], {}).get("split") or {}
         for allocation in [saved, *[(a.get("allocation") or saved) for a in saved.get("agreements") or []]]:
             names.update(artist_key(name) for name in [allocation.get("principal") or "", *[p.get("artist") or "" for p in allocation.get("participants") or []]])
-        if names & keys:
+        excluded = {artist_key(name) for name in exclusions.get(row["isrc"], [])}
+        if (names & keys) - excluded:
             result.append(row)
     if not result:
         raise ValueError("Los artistas seleccionados no tienen ISRC en el catálogo.")
     isrcs = {row["isrc"] for row in result}
     return {"schema_version": 1, "template_version": "contractual-v1", "captured_at": datetime.now(timezone.utc).isoformat(),
             "as_of": datetime.now(ZoneInfo("America/New_York")).date().isoformat(), "artists": selected,
-            "catalog": deepcopy(result), "contracts": deepcopy([row for row in contracts if row["isrc"] in isrcs])}
+            "catalog": deepcopy(result), "contracts": deepcopy([row for row in contracts if row["isrc"] in isrcs]),
+            "participant_exclusions": exclusions}

@@ -51,6 +51,11 @@ def individual_statement(snapshot: dict, income: list[dict]) -> dict:
         raise ValueError("La liquidación individual requiere exactamente un artista.")
     artist = snapshot["artists"][0]
     key = beneficiary_key(artist)
+    excluded = {isrc for isrc, names in snapshot.get("participant_exclusions", {}).items()
+                if any(beneficiary_key(name) == key for name in names)}
+    # Original statement text can still mention a manually excluded artist.
+    # Unknown identities and missing percentages remain pending, never excluded.
+    income = [row for row in income if (row.get("_contract_isrc") or row.get("isrc")) not in excluded]
     data = analyze_contractual_income(snapshot, income)
     recipient = next((row for row in data["recipients"] if beneficiary_key(row["artist"]) == key), None)
     if recipient is None and not data["extra_codes"]:

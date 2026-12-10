@@ -41,6 +41,16 @@ de neto cero tambien permanecen visibles. Las referencias que comparten contrato
 mantienen su identidad propia. Si un item combina meses cubiertos y pendientes,
 el neto conserva todo el periodo y el importe aplica solo a los meses cubiertos.
 
+La pertenencia del tema al artista se distingue del porcentaje a cobrar. La copia
+del pedido conserva las exclusiones explícitas de participantes guardadas en
+Contratos, aunque esos ISRC no formen parte de los contratos seleccionados.
+Un ingreso con ese ISRC identificado no vuelve a aparecer por una mención del
+artista en el texto original del statement. No se excluye por falta de contrato,
+porcentaje ausente o 0%, ni por una identidad desconocida. Si hay decisiones
+distintas entre las asignaciones o el artista sigue nombrado como participante,
+titular o beneficiario, no se aplica una exclusión global. Las búsquedas por
+palabras clave en Excel conservan su alcance para la revisión de discrepancias.
+
 Son regalias devengadas del periodo, como el ejemplo; no calcula saldos luego
 de pagos anteriores ni registra una orden de pago en Finanzas.
 

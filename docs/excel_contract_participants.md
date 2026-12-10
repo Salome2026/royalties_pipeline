@@ -29,6 +29,13 @@ porcentaje efectivo sobre el ingreso de esa fila, y `Importe <nombre>`, en USD.
 No agrega hojas, controles, observaciones ni columnas de vigencia o conciliacion.
 Las hojas restantes conservan sus datos y estilo. No son dinamicas al borrar temas.
 
+Los encabezados del reparto corresponden a nombres declarados en la copia de
+contratos o a destinatarios del reparto validado. El texto de artista informado
+por la distribuidora no crea por sí solo una columna: puede contener títulos de
+videos o texto promocional. Se conservan los participantes declarados con 0% y
+los proyectos sin cobro. Esta selección de columnas no filtra temas ni ingresos;
+las coincidencias por palabras clave sin contrato conservan su fila y su importe.
+
 El pedido congela contratos, catalogo, fecha y asociados aceptados del mismo
 release. La captura usa PostgreSQL REPEATABLE READ READ ONLY y los lectores
 compartidos de asociados, sin la decodificacion de slots de rankings del PDF:

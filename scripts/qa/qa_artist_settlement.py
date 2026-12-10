@@ -20,6 +20,7 @@ from pypdf import PdfReader, PdfWriter
 from app.royalty_reports.artist_settlement import HEADER, IndividualPdf, individual_statement, title_markup
 from app.royalty_reports.contracts import BuiltReport, ReportRequest
 from app.royalty_reports.contractual import analyze_contractual_income, beneficiary_key
+from app.royalty_reports.contract_snapshot import confirmed_participant_exclusions, freeze_contract_snapshot
 from app.royalty_reports.engine import ReportEngine
 from qa_contractual_executive import fixture, income
 from qa_excel_contracts import canonical_functions
@@ -115,6 +116,50 @@ class SettlementTests(unittest.TestCase):
         job["params"]["contract_artists"] = []
         with self.assertRaises(ValueError):
             ReportRequest.from_job(job, keywords=[])
+
+    def test_confirmed_exclusion_removes_only_identified_nonmember(self):
+        snapshot = artist_fixture()
+        snapshot["participant_exclusions"] = {"ARDL12600002": ["Artista"]}
+        rows = [income(), income(20, isrc="ARDL12600002"), income(3, isrc=None)]
+        before = deepcopy((snapshot, rows))
+        result = individual_statement(snapshot, rows)
+        self.assertEqual(result["total"], 6)
+        self.assertNotIn("ARDL12600002", [row["isrc"] for row in result["rows"]])
+        self.assertEqual(sum(row["net"] for row in result["rows"]), 103)
+        self.assertTrue(result["has_pending"])
+        self.assertEqual((snapshot, rows), before)
+
+    def test_exclusion_decision_is_frozen_and_never_inferred_from_missing_share(self):
+        state = artist_fixture()
+        catalog, contracts = deepcopy((state["catalog"], state["contracts"]))
+        other = deepcopy(contracts[0]); other["isrc"] = "ARDL12600002"
+        split = other["split"]
+        split["catalog_participant_exclusions"] = ["Artista"]
+        split["participants"] = []
+        allocation = split["agreements"][0]["allocation"]
+        allocation["catalog_participant_exclusions"] = ["Artista"]
+        allocation["participants"] = []
+        contracts.append(other)
+        catalog.append({"isrc": other["isrc"], "title": "Wrong credit", "artists_informed": "Proyecto and Artista"})
+        frozen = freeze_contract_snapshot(["Artista"], catalog, contracts)
+        self.assertEqual(frozen["participant_exclusions"], {other["isrc"]: ["Artista"]})
+        self.assertEqual([row["isrc"] for row in frozen["catalog"]], [contracts[0]["isrc"]])
+        for percent in (None, 0, 20):
+            allocation["participants"] = [{"artist": "Artista", "percent": percent}]
+            self.assertEqual(confirmed_participant_exclusions(["Artista"], contracts), {})
+        allocation["participants"] = []
+        allocation["catalog_participant_exclusions"] = []
+        self.assertEqual(confirmed_participant_exclusions(["Artista"], contracts), {})
+
+    def test_zero_share_named_participant_stays_visible(self):
+        state = artist_fixture()
+        allocation = state["contracts"][0]["split"]["agreements"][0]["allocation"]
+        allocation["principal_percent"] = 30
+        allocation["participants"][0]["percent"] = 0
+        result = individual_statement(state, [income()])
+        self.assertEqual(result["total"], 0)
+        self.assertEqual(len(result["rows"]), 1)
+        self.assertEqual(result["rows"][0]["amount"], 0)
 
     def test_authorization_before_reading_artifact(self):
         tree = ast.parse((ROOT / "app/vpo_corp_api.py").read_text(encoding="utf-8"))

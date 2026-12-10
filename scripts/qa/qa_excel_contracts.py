@@ -100,6 +100,44 @@ class ExcelContractTests(unittest.TestCase):
             self.assertTrue(all(value is None for value in values[0].values()))
             self.assertEqual(summary.height, 1)
 
+    def test_video_title_credits_do_not_become_contract_headers(self):
+        title = "Artista - Tema (Video Oficial)"
+        for structured in (False, True):
+            for scope in ("all", "matching"):
+                state = snapshot()
+                state["catalog"].append({"catalog_key": "VIDEO:video-code1",
+                    "asset_isrc": None, "artist_statement": title,
+                    "catalog_artists": [title] if structured else None})
+                before = deepcopy(state)
+                names, values, summary = evaluate([row(asset_isrc=None, video_id="video-code1",
+                    artist_statement_style=title, amount_usd=50.)], state, scope)
+                self.assertNotIn(title, names)
+                self.assertEqual(values[0]["Artista"], (.06, 3.))
+                self.assertEqual(summary["amount_usd"].sum(), 50.)
+                self.assertEqual(summary["units"].sum(), 10.)
+                self.assertEqual(state, before)
+
+    def test_uncontracted_keyword_match_keeps_income_without_title_headers(self):
+        title = "Artista - Otro tema (Video Oficial)"
+        names, values, summary = evaluate([row(), row(asset_isrc=None,
+            video_id="unconfirmed-video", artist_statement_style=title, amount_usd=25.)])
+        self.assertNotIn(title, names)
+        self.assertEqual(summary.height, 2)
+        self.assertEqual(summary["amount_usd"].sum(), 125.)
+        self.assertEqual(summary["units"].sum(), 20.)
+        self.assertTrue(any(all(cell is None for cell in value.values()) for value in values))
+        self.assertEqual(sum(value["Artista"][1] for value in values if value["Artista"]), 6.)
+
+    def test_declared_zero_share_participant_is_not_removed(self):
+        state = snapshot()
+        allocation = state["contracts"][0]["split"]["agreements"][0]["allocation"]
+        allocation["participants"].append({"artist": "Invitada pendiente", "percent": 0,
+            "rule": {"treatment": "direct"}})
+        names, values, _ = evaluate(state=state)
+        self.assertIn("Invitada pendiente", names)
+        self.assertEqual(values[0]["Invitada pendiente"], (0., 0.))
+        self.assertEqual(values[0]["Proyecto"], (0., 0.))
+
     def test_ada_native_product_is_not_allocated_as_track(self):
         state = snapshot()
         state["associations"]["included"][association_key("UPC", "123456789012", "ada", "indy")] = [ISRC]
