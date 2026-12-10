@@ -15,7 +15,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export function AssociateIncomeDialog({ reference, canApprove, onClose, onSaved }: {
-  reference: UnidentifiedIncome; canApprove: boolean; onClose: () => void; onSaved: (isrc: string) => void;
+  reference: UnidentifiedIncome; canApprove: boolean; onClose: () => void; onSaved: (isrc: string, created?: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const sequence = useRef(0);
@@ -42,7 +42,7 @@ export function AssociateIncomeDialog({ reference, canApprove, onClose, onSaved 
     const request = ++sequence.current;
     setBusy(true); setError(""); setPreview(null); setSelected(""); setSearched(true);
     try {
-      const result = await json<{ items: Target[] }>(`/api/master-contracts/unidentified/destinations?${new URLSearchParams({ keyword })}`);
+      const result = await json<{ items: Target[] }>(`/api/master-contracts/unidentified/destinations?${new URLSearchParams({ keyword, ...(reference.kind === "VIDEO" && reference.code ? { video_code: reference.code } : {}) })}`);
       if (request === sequence.current) setTargets(result.items);
     } catch (reason) { if (request === sequence.current) setError(String(reason instanceof Error ? reason.message : reason)); }
     finally { if (request === sequence.current) setBusy(false); }
@@ -51,10 +51,23 @@ export function AssociateIncomeDialog({ reference, canApprove, onClose, onSaved 
     const request = ++sequence.current;
     setBusy(true); setPreview(null); setSelected(target.isrc); setError("");
     try {
-      const result = await json<Preview>(`${endpoint}?${new URLSearchParams({ isrc: target.isrc })}`);
+      const result = await json<Preview>(`${endpoint}?${new URLSearchParams({ isrc: target.isrc, ...(target.isrc.startsWith("VIDEO:") ? { video_accounts: JSON.stringify(reference.source_accounts) } : {}) })}`);
       if (request === sequence.current) setPreview(result);
     } catch (reason) { if (request === sequence.current) setError(String(reason instanceof Error ? reason.message : reason)); }
     finally { if (request === sequence.current) setBusy(false); }
+  }
+  async function createVideo() {
+    if (saving || busy || !searched || !reference.code) return;
+    setSaving(true); setError("");
+    try {
+      const result = await json<{ isrc: string }>(endpoint.replace(/association$/, "video-file"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: reference.code, source_accounts: reference.source_accounts }),
+      });
+      onSaved(result.isrc, true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally { setSaving(false); }
   }
   async function confirm() {
     if (!preview || saving || busy) return;
@@ -62,7 +75,7 @@ export function AssociateIncomeDialog({ reference, canApprove, onClose, onSaved 
     try {
       const result = await json<{ isrc: string }>(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isrc: preview.target.isrc, expected_version: preview.target.version,
-          release_id: preview.release_id, reference_signature: preview.reference_signature }) });
+          ...(preview.target.isrc.startsWith("VIDEO:") ? { video_accounts: reference.source_accounts } : {}), release_id: preview.release_id, reference_signature: preview.reference_signature }) });
       onSaved(result.isrc);
     } catch (reason) { setPreview(null); setError(String(reason instanceof Error ? reason.message : reason)); }
     finally { setSaving(false); }
@@ -78,7 +91,7 @@ export function AssociateIncomeDialog({ reference, canApprove, onClose, onSaved 
       ? "Este producto sin ISRC conserva su identidad propia. No se puede asignar entero a una cancion."
       : "Esta referencia no tiene un codigo estable. No se puede asociar solamente por el texto."}</p> : <>
       <form className={styles.linkSearch} onSubmit={search}><label className={styles.searchBox}><Search size={16} />
-        <input autoFocus aria-label="Buscar destino por tema o ISRC" placeholder="Tema o ISRC" value={keyword} disabled={saving} onChange={event => setKeyword(event.target.value)} /></label>
+        <input autoFocus aria-label="Buscar destino por tema o ISRC" placeholder="Tema o ISRC" value={keyword} disabled={saving} onChange={event => { sequence.current++; setBusy(false); setError(""); setTargets(reference.candidates); setKeyword(event.target.value); setSearched(false); setSelected(""); setPreview(null); }} /></label>
         <button type="submit" className={styles.iconButton} aria-label="Buscar destino" title="Buscar" disabled={busy || saving || !keyword.trim()}><Search size={17} /></button></form>
       <div className={styles.linkResults} aria-busy={busy}>
         {targets.map(target => <button type="button" key={target.isrc} aria-pressed={selected === target.isrc}
@@ -93,6 +106,9 @@ export function AssociateIncomeDialog({ reference, canApprove, onClose, onSaved 
     </>}
     {error && <p className={styles.warning} role="alert">{error}</p>}
     <footer className={styles.linkActions}><button type="button" className={styles.secondaryButton} disabled={saving} onClick={onClose}>Cancelar</button>
+      {supported && reference.kind === "VIDEO" && !targets.some(target => target.isrc === "VIDEO:" + reference.code) && /^[A-Za-z0-9_-]{11}$/.test(reference.code || "") &&
+        <button type="button" className={styles.secondaryButton} disabled={!searched || !!error || busy || saving || !!selected}
+          onClick={() => void createVideo()}>Crear ficha de video</button>}
       <button type="button" className={styles.primaryButton} disabled={!preview || busy || saving || (preview.target.closed && !canApprove)} onClick={() => void confirm()}>
         <Link2 size={16} />{saving ? "Asociando..." : "Confirmar asociacion"}</button></footer>
   </dialog>;

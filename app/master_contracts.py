@@ -41,6 +41,9 @@ KNOWN_ARTISTS = {
 
 
 def clean_isrc(value: str) -> str:
+    from app.contract_video import is_video_root
+    if is_video_root(value):
+        return value
     isrc = re.sub(r"[^A-Z0-9]", "", value.strip().upper())
     if not ISRC_PATTERN.fullmatch(isrc):
         raise ValueError("ISRC inválido.")

@@ -410,8 +410,14 @@ class MasterCodeAssociationChoice(BaseModel):
     text_reference: dict[str, str] | None = None
 
 
+class CreateVideoFileRequest(BaseModel):
+    code: str = Field(..., pattern=r"^[A-Za-z0-9_-]{11}$")
+    source_accounts: list[dict[str, str]] = Field(..., min_length=1)
+
+
 class MasterUnidentifiedLinkRequest(BaseModel):
-    isrc: str = Field(..., min_length=12, max_length=12)
+    video_accounts: list[dict[str, str]] | None = None
+    isrc: str = Field(..., min_length=12, max_length=17)
     expected_version: int = Field(..., ge=0)
     release_id: str = Field(..., min_length=1, max_length=100)
     reference_signature: str = Field(..., pattern=r"^[a-f0-9]{64}$")
@@ -8967,7 +8973,10 @@ def master_contract_associated_income(choices: dict[str, list[dict]]) -> dict[st
         raise HTTPException(status_code=503, detail="No se pudo calcular el ingreso de los códigos asociados. Volvé a intentar.") from exc
 
 
-def master_contract_catalog(associated_income: dict[str, dict] | None = None, *, include_income: bool = True) -> pl.DataFrame:
+from app.contract_video import is_video_root, video_catalog, video_memberships
+
+
+def master_contract_catalog(associated_income: dict[str, dict] | None = None, *, include_income: bool = True, video_roots=()) -> pl.DataFrame:
     if not include_income:
         from app.master_contract_editor_metadata import metadata_catalog, statement_dates
         paths = ensure_marts(filenames=[CATALOG_MASTER_FILE, ROYALTIES_DASHBOARD_SUMMARY_FILE])
@@ -8976,7 +8985,11 @@ def master_contract_catalog(associated_income: dict[str, dict] | None = None, *,
             from app.catalog_metadata_review import apply_approved
             catalog = catalog_artist_display(apply_approved(catalog))
         dates_path = paths[ROYALTIES_DASHBOARD_SUMMARY_FILE]
-        return metadata_catalog(catalog, statement_dates(str(dates_path), dates_path.stat().st_mtime_ns, is_wml()))
+        normal = metadata_catalog(catalog, statement_dates(str(dates_path), dates_path.stat().st_mtime_ns, is_wml()))
+        if video_roots and not is_wml():
+            return pl.concat([normal, video_catalog(catalog, video_roots)], how="diagonal_relaxed").with_columns(
+                pl.col("isrc_amount_usd").fill_null(0), pl.col("associated_amount_usd").fill_null(0))
+        return normal
     if is_wml():
         path=ensure_marts(filenames=[CATALOG_MASTER_FILE])[CATALOG_MASTER_FILE]
         catalog=pl.read_parquet(path).filter(pl.col('asset_isrc').is_not_null()).unique(subset=['asset_isrc'])
@@ -8993,6 +9006,8 @@ def master_contract_catalog(associated_income: dict[str, dict] | None = None, *,
         .sort(["amount_usd", "asset_isrc"], descending=[True, False])
         .unique(subset=["asset_isrc"], keep="first", maintain_order=True)
     )
+    if video_roots:
+        current = pl.concat([current, video_catalog(catalog, video_roots)], how="diagonal_relaxed")
     result = contract_analysis_catalog(current, master_contract_income_baseline()).with_columns(
         pl.col("amount_usd").alias("isrc_amount_usd"),
     )
@@ -9157,7 +9172,7 @@ def list_master_contract_models(
             "SELECT isrc, payload_json, is_closed, version FROM master_contract_splits WHERE is_closed = ?"),
             (1,)).fetchall()]
     from app.master_contract_models import closed_models
-    items = closed_models(master_contract_catalog(include_income=False).to_dicts(), saved)
+    items = closed_models(master_contract_catalog(include_income=False, video_roots=saved).to_dicts(), saved)
     return {"items": items, "total": len(items), "reports_effective": not is_wml()}
 
 
@@ -9187,8 +9202,8 @@ def list_master_contracts(
             raise HTTPException(status_code=400, detail="El tipo de contrato se filtra sobre temas identificados.")
         return master_contract_unidentified_income(choices, keyword=keyword or "", source=source,
             account=account, offset=offset, limit=limit)
-    catalog = master_contract_catalog(master_contract_associated_income(choices) if include_income else None, include_income=include_income)
-    memberships = master_contract_source_accounts().join(catalog.select("asset_isrc"), on="asset_isrc", how="semi")
+    catalog = master_contract_catalog(master_contract_associated_income(choices) if include_income else None, include_income=include_income, video_roots=choices)
+    memberships = pl.concat([master_contract_source_accounts(), video_memberships(choices)], how="vertical_relaxed").join(catalog.select("asset_isrc"), on="asset_isrc", how="semi")
     source_accounts = memberships.select("source", "account").drop_nulls().unique().sort(["source", "account"]).to_dicts()
     if source or account:
         if source:
@@ -9300,7 +9315,7 @@ def contract_metadata_catalog(catalog: list[dict]) -> list[dict]:
 
 
 @app.get("/master-contract-unidentified/destinations")
-def master_contract_link_destinations(keyword: str = "", x_vpo_api_key: str | None = Header(default=None),
+def master_contract_link_destinations(keyword: str = "", video_code: str = "", x_vpo_api_key: str | None = Header(default=None),
                                       x_vpo_username: str | None = Header(default=None)):
     require_api_key(x_vpo_api_key)
     with operational_connect() as conn:
@@ -9308,7 +9323,13 @@ def master_contract_link_destinations(keyword: str = "", x_vpo_api_key: str | No
     if is_wml():
         raise HTTPException(400, "Esta operacion corresponde al catalogo habitual.")
     path = ensure_marts(filenames=[CATALOG_MASTER_FILE])[CATALOG_MASTER_FILE]
-    catalog = pl.read_parquet(path).filter(pl.col("asset_isrc").str.contains(r"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"))
+    frame = pl.read_parquet(path)
+    with operational_connect() as conn:
+        roots = read_contract_association_choices(conn)
+    videos = video_catalog(frame, roots)
+    exact_video = videos.filter(pl.col("asset_isrc") == "VIDEO:" + video_code).head(1)
+    catalog = pl.concat([frame.filter(pl.col("asset_isrc").str.contains(r"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")),
+                         exact_video], how="diagonal_relaxed")
     tokens = normalize_search_text(keyword).split()
     if not tokens:
         return {"items": []}
@@ -9316,11 +9337,12 @@ def master_contract_link_destinations(keyword: str = "", x_vpo_api_key: str | No
         catalog = catalog.filter(contains_search_expr(pl.col("asset_isrc"), token)
             | contains_search_expr(pl.col("track_title"), token)
             | contains_search_expr(pl.col("artist_statement"), token))
+    catalog = pl.concat([exact_video, catalog]).unique(subset=["asset_isrc"], maintain_order=True)
     return {"items": [{"isrc": row["asset_isrc"], "title": row.get("track_title") or row["asset_isrc"],
         "artists": row.get("artist_statement") or ""} for row in catalog.head(30).to_dicts()]}
 
 
-def prepare_unidentified_link(conn, reference_id, isrc):
+def prepare_unidentified_link(conn, reference_id, isrc, *, create_video=False, video_accounts=None):
     from app.master_contract_link import prepare_link, validate_row_destinations
     from app.master_contract_income import income_association_index
     from lib.distributor_policy_store import load_document_in_transaction, use_distributor_policy_snapshot
@@ -9334,7 +9356,22 @@ def prepare_unidentified_link(conn, reference_id, isrc):
     saved = read_split(conn, isrc)
     path = ensure_marts(filenames=[CATALOG_MASTER_FILE])[CATALOG_MASTER_FILE]
     catalog = pl.read_parquet(path)
-    target = catalog.filter(pl.col("asset_isrc") == isrc)
+    if is_video_root(isrc):
+        reference = references[0]
+        if reference["kind"] != "VIDEO" or isrc != "VIDEO:" + reference["code"]:
+            raise HTTPException(409, "El ID de video no corresponde a esta referencia.")
+        if not saved and not create_video:
+            raise HTTPException(404, "La ficha de video no existe.")
+        if video_accounts is not None:
+            allowed = {(a["source"], a["account"]) for a in reference["source_accounts"]}
+            requested = {(a.get("source"), a.get("account")) for a in video_accounts}
+            if not requested or not requested <= allowed:
+                raise HTTPException(409, "La referencia cambió. Actualizá la búsqueda.")
+            references = [{**reference, "source_accounts": [a for a in reference["source_accounts"]
+                            if (a["source"], a["account"]) in requested]}]
+        target = video_catalog(catalog, [isrc])
+    else:
+        target = catalog.filter(pl.col("asset_isrc") == isrc)
     if target.is_empty():
         raise HTTPException(404, "El ISRC no figura en el catalogo publicado.")
     rows, evidence = published_unassigned_income(document["release_id"])
@@ -9357,7 +9394,7 @@ def prepare_unidentified_link(conn, reference_id, isrc):
 
 @app.get("/master-contract-unidentified/{reference_id}/association")
 def get_unidentified_link(reference_id: str, isrc: str, x_vpo_api_key: str | None = Header(default=None),
-                          x_vpo_username: str | None = Header(default=None)):
+                          x_vpo_username: str | None = Header(default=None), video_accounts: str | None = None):
     require_api_key(x_vpo_api_key)
     try:
         clean = clean_isrc(isrc)
@@ -9365,10 +9402,47 @@ def get_unidentified_link(reference_id: str, isrc: str, x_vpo_api_key: str | Non
             require_master_contract_user(conn, x_vpo_username, "access")
             if is_wml():
                 raise HTTPException(400, "Esta operacion corresponde al catalogo habitual.")
-            prepared, _ = prepare_unidentified_link(conn, reference_id, clean)
+            accounts = json.loads(video_accounts) if video_accounts else None
+            if accounts is not None and (not isinstance(accounts, list) or any(not isinstance(a, dict) for a in accounts)):
+                raise ValueError("Seleccioná cuentas válidas.")
+            prepared, _ = prepare_unidentified_link(conn, reference_id, clean, video_accounts=accounts)
         return {key: value for key, value in prepared.items() if key not in {"choices", "keys"}}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/master-contract-unidentified/{reference_id}/video-file")
+def create_unidentified_video_file(reference_id: str, request: CreateVideoFileRequest,
+                                   x_vpo_api_key: str | None = Header(default=None),
+                                   x_vpo_username: str | None = Header(default=None)):
+    require_api_key(x_vpo_api_key)
+    root = "VIDEO:" + request.code
+    try:
+        with operational_connect() as conn:
+            actor = require_master_contract_user(conn, x_vpo_username, "edit")
+            if is_wml() or not is_postgres_connection(conn):
+                raise HTTPException(400, "Las fichas de video corresponden al catálogo habitual.")
+            conn.execute(db_sql(conn, "SELECT pg_advisory_xact_lock(?, ?)"), (20261009, 1)).fetchone()
+            previous = read_split(conn, root)
+            if previous:
+                from app.master_contract_associations import association_key
+                existing = {c["key"] for c in previous["split"].get("code_association_overrides", []) if c.get("included")}
+                expected_id = hashlib.sha256(json.dumps(("VIDEO", request.code)).encode()).hexdigest()
+                requested = {association_key("VIDEO", request.code, a.get("source"), a.get("account"))
+                             for a in request.source_accounts}
+                if reference_id == expected_id and requested <= existing:
+                    return {"isrc": root, "version": previous["version"]}
+            if previous and previous["closed"]:
+                raise HTTPException(409, "La ficha de video ya está cerrada. Revisá su asociación.")
+            prepared, previous = prepare_unidentified_link(conn, reference_id, root, create_video=True, video_accounts=request.source_accounts)
+            split = previous["split"].copy() if previous else suggested_split([])
+            split["code_association_overrides"] = prepared["choices"]
+            split["video_title"] = prepared["reference"]["title"]
+            saved = save_split(conn, root, split, closed=False, future_reports_selected=False,
+                               expected_version=(previous or {}).get("version", 0), actor=actor)
+        return {"isrc": root, "version": saved["version"]}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/master-contract-unidentified/{reference_id}/association")
@@ -9383,7 +9457,7 @@ def post_unidentified_link(reference_id: str, request: MasterUnidentifiedLinkReq
             if is_wml() or not is_postgres_connection(conn):
                 raise HTTPException(400, "Las asociaciones usan el catalogo habitual en Cloud SQL.")
             conn.execute(db_sql(conn, "SELECT pg_advisory_xact_lock(?, ?)"), (20261009, 1)).fetchone()
-            prepared, previous = prepare_unidentified_link(conn, reference_id, clean)
+            prepared, previous = prepare_unidentified_link(conn, reference_id, clean, video_accounts=request.video_accounts)
             if previous and previous["closed"]:
                 require_master_contract_user(conn, actor, "approve")
             if request.expected_version != prepared["target"]["version"] or request.release_id != prepared["release_id"] or request.reference_signature != prepared["reference_signature"]:
@@ -9407,7 +9481,7 @@ def master_contract_associations(isrc: str, choices: list[dict[str, Any]], claim
     marts = ensure_marts(filenames=[CATALOG_MASTER_FILE])
     path = marts[CATALOG_MASTER_FILE]
     catalog = pl.read_parquet(path)
-    matches = catalog.filter(pl.col("asset_isrc") == isrc)
+    matches = video_catalog(catalog, [isrc]) if is_video_root(isrc) else catalog.filter(pl.col("asset_isrc") == isrc)
     if matches.is_empty():
         raise HTTPException(status_code=404, detail="El ISRC no figura en el catálogo publicado.")
     try:
@@ -9495,7 +9569,7 @@ def get_master_contract(
         from app.master_contract_participants import read_participant_history
         participant_history = read_participant_history(conn, clean) if not is_wml() and saved and not saved["closed"] and is_postgres_connection(conn) else []
     extras = master_contract_associated_income(choices) if include_income else {}
-    matches = master_contract_catalog(extras, include_income=include_income).filter(pl.col("asset_isrc") == clean)
+    matches = master_contract_catalog(extras, include_income=include_income, video_roots=choices).filter(pl.col("asset_isrc") == clean)
     if matches.is_empty():
         raise HTTPException(status_code=404, detail="El ISRC no figura en el catálogo publicado.")
     catalog_row = matches.row(0, named=True)
@@ -9588,7 +9662,7 @@ def put_master_contract(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     with operational_connect() as conn:
         actor = require_master_contract_user(conn, x_vpo_username, "edit")
-        if master_contract_catalog(include_income=False).filter(pl.col("asset_isrc") == clean).is_empty():
+        if master_contract_catalog(include_income=False, video_roots=[clean] if is_video_root(clean) and read_split(conn, clean) else []).filter(pl.col("asset_isrc") == clean).is_empty():
             raise HTTPException(status_code=404, detail="El ISRC no figura en el catálogo publicado.")
         previous = read_split(conn, clean)
         if bool(previous and previous["closed"]) or request.closed or request.complete_association_review:
@@ -9603,6 +9677,8 @@ def put_master_contract(
             for agreement in split.get("agreements") or []:
                 if agreement.get("distribution_recipients") is None:
                     agreement.pop("distribution_recipients", None)
+            if is_video_root(clean) and previous:
+                split["video_title"] = previous["split"].get("video_title") or clean
             if request.split.code_association_overrides is not None:
                 split["code_association_overrides"] = [choice.model_dump(exclude_defaults=True) for choice in request.split.code_association_overrides]
             from app.catalog_participant_review import preserve_review
@@ -9654,6 +9730,8 @@ def put_master_contract_change(isrc: str, request: MasterContractChangeRequest,
             actor = require_master_contract_user(conn, x_vpo_username, "edit")
             previous = read_split(conn, clean)
             split = preserve_contract_associations(request.split.model_dump(), previous)
+            if is_video_root(clean) and previous:
+                split["video_title"] = previous["split"].get("video_title") or clean
             if request.split.code_association_overrides is not None:
                 split["code_association_overrides"] = [choice.model_dump(exclude_defaults=True) for choice in request.split.code_association_overrides]
             from app.catalog_participant_review import preserve_review

@@ -14,7 +14,7 @@ async function forward(request: NextRequest, context: Context, method: "GET" | "
   const config = await apiConfig();
   if ("error" in config) return config.error;
   const { referenceId } = await context.params;
-  const query = method === "GET" ? "?" + new URLSearchParams({ isrc: request.nextUrl.searchParams.get("isrc") || "" }) : "";
+  const query = method === "GET" ? "?" + request.nextUrl.searchParams.toString() : "";
   const response = await fetch(`${config.apiUrl}/master-contract-unidentified/${encodeURIComponent(referenceId)}/association${query}`, {
     method, headers: { ...royaltyHeaders(config), ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
     body: method === "POST" ? JSON.stringify(await request.json()) : undefined, cache: "no-store",

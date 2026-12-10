@@ -146,6 +146,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
   const [saving, setSaving] = useState(false);
   const [editingArtist, setEditingArtist] = useState<string | null>(null);
   const [leaveForDashboard, setLeaveForDashboard] = useState(false);
+  const [createdVideo, setCreatedVideo] = useState("");
   const [associating, setAssociating] = useState<UnidentifiedIncome | null>(null);
   const [associationValidation, setAssociationValidation] = useState<AssociationValidation>({ loading: true, pending: 0, error: "" });
   const [associationRefresh, setAssociationRefresh] = useState(0);
@@ -420,7 +421,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
         </header>
         {detail.artist_model_proposal && !detail.version && <p className={styles.fieldHint} role="status">{detail.artist_model_proposal.message}</p>}
         <div className={styles.identityLine}>
-          <div><span>ISRC</span><strong>{detail.isrc}</strong></div>
+          <div><span>{detail.isrc.startsWith("VIDEO:") ? "ID de video" : "ISRC"}</span><strong>{detail.isrc.replace(/^VIDEO:/, "")}</strong></div>
           <div><span>Período de reportes</span><strong>{detail.first_month || "-"} a {detail.last_month || "-"}</strong></div>
           <div><span>Distribuidoras</span><strong>{detail.sources || "-"}</strong></div>
         </div>
@@ -618,10 +619,12 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
           {list?.unidentified_summary && <span>{money(list.unidentified_summary.amount_usd)} · {list.unidentified_summary.with_candidates} con posibles destinos · {list.unidentified_summary.without_candidates} sin coincidencia</span>}</div>
         <UnidentifiedIncomeTable items={list?.unidentified_items || []} loading={loading || !list} onOpen={(isrc) => void openDetail(isrc)}
           onAssociate={canEdit ? setAssociating : undefined} />
-        {associating && <AssociateIncomeDialog reference={associating} canApprove={canApprove} onClose={() => setAssociating(null)} onSaved={(isrc) => {
-          setAssociating(null); onMessage({ type: "ok", text: `Referencia asociada a ${isrc}. Contrato abierto para revision.` }); void loadList();
+        {createdVideo && <button type="button" className={styles.secondaryButton}
+          onClick={() => void openDetail(createdVideo)}>Abrir ficha de video · {createdVideo.slice(6)}</button>}
+        {associating && <AssociateIncomeDialog reference={associating} canApprove={canApprove} onClose={() => setAssociating(null)} onSaved={(isrc, created) => {
+          setCreatedVideo(created ? isrc : ""); setAssociating(null); onMessage({ type: "ok", text: created ? "Ficha de video disponible. Reparto pendiente." : `Referencia asociada a ${isrc}. Contrato abierto para revision.` }); void loadList();
         }} />}
-      </> : <><div className={styles.listMeta}><span>{list ? `${list.total.toLocaleString("es-AR")} ISRC` : "Cargando catálogo..."}</span><span>{list?.summary.open.toLocaleString("es-AR") || "0"} abiertos · {list?.summary.closed.toLocaleString("es-AR") || "0"} repartos cerrados{!wml && ` · ${list?.summary.review || 0} por revisar`}</span></div>
+      </> : <><div className={styles.listMeta}><span>{list ? `${list.total.toLocaleString("es-AR")} fichas` : "Cargando catálogo..."}</span><span>{list?.summary.open.toLocaleString("es-AR") || "0"} abiertos · {list?.summary.closed.toLocaleString("es-AR") || "0"} repartos cerrados{!wml && ` · ${list?.summary.review || 0} por revisar`}</span></div>
       {selectable && <div className={styles.bulkToolbar}>
         <label><input type="checkbox" aria-label="Seleccionar todos los temas visibles" disabled={loading || !list?.items.length}
           checked={!!list?.items.length && list.items.every((item) => selectedIsrcs.includes(item.isrc))}
@@ -630,7 +633,7 @@ export function MasterContractsModule({ canEdit, canApprove, onMessage, onOpenDa
         <button type="button" className={styles.primaryButton} disabled={loading || selectedIsrcs.length < 2} onClick={() => setBulkOpen(true)}>Aplicar contrato a seleccionados</button>
       </div>}
       <div className={styles.tableWrap}><table className={`${styles.table} ${selectable ? styles.selectTable : ""}`}>
-        <thead><tr>{selectable && <th>Elegir</th>}<th>Tema</th><th>ISRC</th><th>Crédito en catálogo</th><th>Estado</th></tr></thead>
+        <thead><tr>{selectable && <th>Elegir</th>}<th>Tema</th><th>ISRC / Video</th><th>Crédito en catálogo</th><th>Estado</th></tr></thead>
         <tbody>
           {!loading && list?.items.length === 0 && <tr><td colSpan={selectable ? 5 : 4} className={styles.empty}>No hay ISRC para este filtro.</td></tr>}
           {(list?.items || []).map((item) => <tr key={item.isrc}>

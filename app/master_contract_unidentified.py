@@ -44,6 +44,8 @@ def unidentified_income(rows, evidence, catalog, aliases, choices, *, keyword=""
     from scripts.lib.product_income import allocate_income_rows
     rows = allocate_income_rows(rows)
     known = {r["asset_isrc"]: r for r in catalog if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", r.get("asset_isrc") or "")}
+    from app.contract_video import is_video_root
+    known.update({r["catalog_key"]: r for r in catalog if is_video_root(r.get("catalog_key")) and r["catalog_key"] in choices})
     claims = {c["key"]: root for root, values in choices.items() for c in values if c.get("included")}
     index = income_association_index(evidence, aliases, choices, claims, with_candidates=True)
     grouped = {}
