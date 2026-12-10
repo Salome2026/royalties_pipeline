@@ -38,6 +38,8 @@ steps:
       - scripts.qa.qa_royalty_explorer
       - scripts.qa.qa_dashboard_discovery
       - scripts.qa.qa_catalog_refresh
+      - scripts.qa.qa_contract_income_query_budget
+      - scripts.qa.qa_contractual_associations
       - scripts.qa.qa_common_participant_resolution
       - scripts.qa.qa_artist_settlement
       - scripts.qa.qa_report_contract_filter

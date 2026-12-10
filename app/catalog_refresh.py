@@ -293,6 +293,14 @@ def pin_report_dashboard(manifest: dict) -> None:
     if status != "ready":
         raise RuntimeError("El catálogo se está actualizando. Volvé a generar el PDF contractual cuando termine.")
     manifest["catalog_dashboard"] = {"release_id": selected, "catalog_generation": generation}
+    ready = state.get("ready") or {}
+    if ready.get("dashboard_release_id") == selected and ready.get("dashboard_table"):
+        expected = dashboard_snapshot_table(
+            os.environ.get("VPO_BIGQUERY_PROJECT", "vpo-corp-royalties"),
+            os.environ.get("VPO_BIGQUERY_DATASET", "royalties_analytics"), selected)
+        if ready["dashboard_table"] != expected:
+            raise RuntimeError("La tabla del dashboard no corresponde a su versión publicada.")
+        manifest["catalog_dashboard"]["table"] = expected
 
 
 def run_refresh() -> None:

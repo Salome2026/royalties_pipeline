@@ -5,10 +5,67 @@ import math
 import os
 import re
 from collections import defaultdict
+from calendar import monthrange
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
 
+from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import bigquery
 
-from app.bigquery_dashboard import normalize_search_text, personalization_factor_sql, month_date
+from app.bigquery_dashboard import normalize_search_text, personalization_factor_sql, month_date, is_query_budget_exceeded
+
+
+PARTITION_SCOPE = "/* contract-income-partition */"
+
+
+def contract_income_rows(client, sql: str, params: list, table: str, maximum_bytes_billed: int) -> list[dict]:
+    """Read one frozen release, bounding legacy physical tables without losing rows."""
+    def query(statement, parameters):
+        config = bigquery.QueryJobConfig(query_parameters=parameters, maximum_bytes_billed=maximum_bytes_billed)
+        return [dict(row.items()) for row in client.query(statement, job_config=config).result(timeout=300)]
+
+    try:
+        return query(sql.replace(PARTITION_SCOPE, ""), params)
+    except GoogleAPICallError as exc:
+        if not is_query_budget_exceeded(exc):
+            raise
+    project, dataset, name = table.split(".")
+    partitions = query(f"SELECT DISTINCT partition_id FROM `{project}.{dataset}.INFORMATION_SCHEMA.PARTITIONS` "
+                       "WHERE table_name=@partition_table", [bigquery.ScalarQueryParameter("partition_table", "STRING", name)])
+    bounds = {parameter.name: parameter.value for parameter in params if hasattr(parameter, "value")}
+    groups = defaultdict(list)
+    for partition in partitions:
+        value = str(partition["partition_id"])
+        if value == "__NULL__":
+            groups[None] = [None]
+            continue
+        if not re.fullmatch(r"[0-9]{6}([0-9]{2})?", value):
+            raise RuntimeError("No se pudo verificar el inventario de particiones del reporte.")
+        start = datetime.strptime(value, "%Y%m%d" if len(value) == 8 else "%Y%m").date()
+        end = start if len(value) == 8 else date(start.year, start.month, monthrange(start.year, start.month)[1])
+        if ((bounds.get("start_month") and end < bounds["start_month"])
+                or (bounds.get("end_month") and start > bounds["end_month"])):
+            continue
+        groups[start.year].append((start, end))
+
+    def read_group(group):
+        window = ("statement_month IS NULL" if group == [None] else
+                  f"statement_month BETWEEN DATE '{min(row[0] for row in group).isoformat()}' "
+                  f"AND DATE '{max(row[1] for row in group).isoformat()}'")
+        try:
+            return query(sql.replace(PARTITION_SCOPE, f"AND ({window})"), params)
+        except GoogleAPICallError as exc:
+            if not is_query_budget_exceeded(exc) or len(group) <= 1:
+                raise
+            ordered = sorted(group)
+            middle = len(ordered) // 2
+            return read_group(ordered[:middle]) + read_group(ordered[middle:])
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        rows = [row for chunk in pool.map(read_group, groups.values()) for row in chunk]
+    # Reconcile monthly associations only after all disjoint partitions were read.
+    return sorted(rows, key=lambda row: tuple(str(row.get(key) or "") for key in
+                  ("statement_month", "isrc", "upc", "title", "artist", "source", "account")))
 
 
 def ranking_association_key(row: dict, snapshot: dict) -> str | None:
@@ -128,6 +185,12 @@ def query_contract_income(request, manifest: dict, policy: dict, *, archive=None
     if archive is None:
         client = bigquery.Client(project=project, location=os.environ.get("VPO_BIGQUERY_LOCATION", "US"))
         table = f"{project}.{dataset}.{ranking_table}"
+        if dashboard.get("table"):
+            from app.catalog_refresh import dashboard_snapshot_table
+            expected = dashboard_snapshot_table(project, dataset, ranking_release)
+            if dashboard["table"] != expected:
+                raise ValueError("La tabla del reporte no corresponde a su versión congelada.")
+            table = expected
     else:
         client, table = archive
     net = f"COALESCE(amount_usd, 0) * ({personalization_factor_sql(policy)})"
@@ -167,6 +230,7 @@ WITH base AS (
    AND (@source IS NULL OR source = @source) AND (@account IS NULL OR account = @account)
    AND (@start_month IS NULL OR statement_month >= @start_month)
    AND (@end_month IS NULL OR statement_month <= @end_month)
+   {PARTITION_SCOPE}
 )
 SELECT isrc, upc, artist, title, source, account {identity_columns},
  FORMAT_DATE('%Y-%m', statement_month) AS statement_month,
@@ -191,11 +255,12 @@ WHERE (isrc IN UNNEST(@isrcs) OR EXISTS (
               bigquery.ScalarQueryParameter("end_month", "DATE", month_date(request.end_month))]
     if version >= 2:
         params.append(association_query_parameter(snapshot, request))
-    result = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params,
-                          maximum_bytes_billed=int(os.environ.get("VPO_BIGQUERY_MAX_BYTES_BILLED", "5000000000")))).result(timeout=300)
+    maximum_bytes_billed = int(os.environ.get("VPO_BIGQUERY_MAX_BYTES_BILLED", "5000000000"))
     if archive is None:
-        rows = [dict(row.items()) for row in result]
+        rows = contract_income_rows(client, sql, params, table, maximum_bytes_billed)
     else:
+        result = client.query(sql.replace(PARTITION_SCOPE, ""), job_config=bigquery.QueryJobConfig(
+            query_parameters=params, maximum_bytes_billed=maximum_bytes_billed)).result(timeout=300)
         from app.royalty_reports.bigquery_backend.contract_totals import read_exact_groups
         rows = read_exact_groups(result, version, client._credentials)
     if version >= 2:

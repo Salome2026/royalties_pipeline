@@ -55,6 +55,15 @@ al buscar el ISRC o titulo canonico. Mes/rango, fuente/cuenta y vigencias se apl
 a ambos tipos de ingreso. Snapshots v1 ya pedidos conservan su lectura anterior.
 Se exige la copia de contratos y, en v2, de asociados;
 no hay fallback a contratos actuales ni a un release diferente.
+Los pedidos nuevos fijan también la tabla física validada de su versión de
+catálogo, cuando está publicada. El trabajador comprueba que corresponda a la
+versión congelada y no consulta un puntero vivo para sustituirla. Los pedidos
+anteriores conservan su tabla y versión: si la lectura supera el presupuesto,
+se consultan sus particiones de statement en bloques anuales, dividiendo los
+bloques que lo necesiten. Se conservan las filas sin fecha para que la validación
+habitual pueda rechazarlas. Cada consulta mantiene el límite de 5 GB; el reparto
+y la conciliación de asociados se ejecutan después de reunir todos los bloques.
+Una partición ilegible impide generar el reporte, nunca publica un total parcial.
 Usa el report_key existente royalty_executive con params.executive_mode=contractual,
 compatible con las restricciones vigentes de report_runs; no cambia su esquema.
 
