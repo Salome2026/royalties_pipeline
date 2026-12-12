@@ -58,6 +58,11 @@ def contract_table_options(request: ReportRequest, inputs: ReportInputs) -> dict
 
 
 def build_keyword_excel(request: ReportRequest, inputs: ReportInputs) -> BuiltReport:
+    options = contract_table_options(request, inputs)
+    if request.custom_template == "dj_plaga":
+        from app.royalty_reports.dj_plaga import Settlement, box_rows
+        box = box_rows(inputs.standardized_path, request.start_month, request.end_month) if request.include_boxindanga else None
+        options["settlement"] = Settlement(request.distribution_contract_numbers, request.start_month, request.end_month, box)
     output_path = build_report(
         keywords=list(request.keywords),
         mode=request.mode,
@@ -71,7 +76,7 @@ def build_keyword_excel(request: ReportRequest, inputs: ReportInputs) -> BuiltRe
         output_dir=inputs.output_dir,
         source=request.source,
         account=request.account,
-        **contract_table_options(request, inputs),
+        **options,
     )
     return BuiltReport(
         output_path=Path(output_path),

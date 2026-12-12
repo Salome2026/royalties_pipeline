@@ -1468,6 +1468,9 @@ def build_report_detail(
 def style_workbook(writer):
     for ws in writer.book.worksheets:
         prepare_sheet(ws)
+        if ws.title in ("Cuenta corriente", "Conciliación por tema", "Boxindanga"):
+            from app.royalty_reports.dj_plaga import style
+            style(ws)
         if ws.title != "resumen por tema":
             continue
         headers = {cell.value: cell.column - 1 for cell in ws[1]}
@@ -1619,6 +1622,7 @@ def build_report_tables(
     contract_columns: str = "all",
     _dashgo_video_groups: pl.DataFrame | None = None,
     spooled_selection=None,
+    settlement=None,
 ) -> dict:
     from app.royalty_reports.keyword_associations import CURRENT as KEYWORD_ASSOCIATIONS
 
@@ -1636,7 +1640,7 @@ def build_report_tables(
             selected=prepare_keyword_source(standardized_path,Path(temporary)/'selected_income.parquet',keywords,mode)
             return build_report_tables(keywords,mode,raw_limit,start_month,end_month,period_basis,song_path,selected,
                 exclude_isrcs,source,account,detail_mode,contract_snapshot,contract_columns,
-                _dashgo_video_groups=_dashgo_video_groups, spooled_selection=spooled_selection)
+                _dashgo_video_groups=_dashgo_video_groups, spooled_selection=spooled_selection, settlement=settlement)
     period_column = "statement_period" if period_basis == "statement_period" else "transaction_month"
     period_label = PERIOD_BASIS_LABELS.get(period_column, period_column)
     excluded_isrcs = normalize_isrcs(exclude_isrcs)
@@ -1770,7 +1774,7 @@ def build_report_tables(
 
         if contract_snapshot is not None:
             from app.royalty_reports.excel_contracts import enrich_tables
-            enrich_tables(tables, track_summary, summary_base_lf, contract_snapshot, keywords, contract_columns)
+            enrich_tables(tables, track_summary, summary_base_lf, contract_snapshot, keywords, contract_columns, settlement)
 
         tables["resumen por tema"] = present_dashgo_summary(tables["resumen por tema"], track_summary)
 
@@ -1974,10 +1978,11 @@ def build_report(
     account: str | None = None,
     contract_snapshot: dict | None = None,
     contract_columns: str = "all",
+    settlement=None,
 ) -> Path:
-    output_path = report_output_path(keywords, start_month, end_month, output_dir)
+    output_path = report_output_path(["DJ Plaga"] if settlement is not None else keywords, start_month, end_month, output_dir)
     tables = build_report_tables(
-        keywords=keywords,
+        settlement=settlement, keywords=keywords,
         mode=mode,
         raw_limit=raw_limit,
         detail_mode=detail_mode,
@@ -1992,6 +1997,8 @@ def build_report(
         **({"contract_snapshot": contract_snapshot, "contract_columns": contract_columns} if contract_snapshot is not None else {}),
     )
 
+    if settlement is not None:
+        tables = settlement.finish(tables)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     with pd.ExcelWriter(output_path, engine="openpyxl") as writer:

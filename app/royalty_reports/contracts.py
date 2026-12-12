@@ -35,6 +35,8 @@ class ReportRequest:
     include_associated: bool = False
     contract_columns: str = "all"
     distribution_contract_numbers: tuple[int, ...] = ()
+    custom_template: str | None = None
+    include_boxindanga: bool = False
 
     @classmethod
     def from_job(cls, job: dict[str, Any], *, keywords: list[str]) -> "ReportRequest":
@@ -107,6 +109,8 @@ class ReportRequest:
             include_associated=include_associated,
             contract_columns=contract_columns,
             distribution_contract_numbers=tuple(numbers),
+            custom_template=params.get("custom_template"),
+            include_boxindanga=bool(params.get("include_boxindanga")),
         )
 
 

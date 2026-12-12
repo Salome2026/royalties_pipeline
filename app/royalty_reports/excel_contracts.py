@@ -121,7 +121,7 @@ def _contract_names(split: dict) -> list[str]:
 
 
 def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot: dict,
-                        keywords: list[str], scope: str) -> tuple[list[str], list[dict]]:
+                        keywords: list[str], scope: str, settlement=None) -> tuple[list[str], list[dict]]:
     from app.royalty_reports.keyword_associations import ASSOCIATED_ISRC
 
     require_snapshot(snapshot)
@@ -190,16 +190,22 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
                 piece.get("asset_isrc") or piece.get(ASSOCIATED_ISRC)
                 or associated_income_isrc(piece, snapshot["associations"]))
             if not root:
+                if settlement is not None:
+                    raise ValueError(f"Falta la ficha asociada a {identity}.")
                 continue
             row_keys |= register(catalog.get("ISRC:" + root, []))
             saved = contracts.get(root) or {}
             row_keys |= register(_contract_names(saved.get("split") or {}))
             month = piece.get("statement_period")
             if not month:
+                if settlement is not None:
+                    raise ValueError(f"Falta el statement de {root}.")
                 continue
             try:
                 day = _period_start(month)
             except ValueError:
+                if settlement is not None:
+                    raise
                 continue
             for agreement, shares in rules(root):
                 if not matches_income(agreement, piece, snapshot["as_of"]):
@@ -212,14 +218,21 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
                     contractual_names.add(key)
                     row_keys.add(key)
                     combined[key] += float(share["percent"]) / 100
+                if settlement is not None:
+                    settlement.record(root, piece, agreement, saved["split"], combined)
                 for key, percent in combined.items():
                     amounts[key].append(value * percent)
                 for key in row_keys:
                     rates[key].add(combined.get(key, 0.0))
                 break
+            else:
+                if settlement is not None:
+                    raise ValueError(f"Falta un reparto cerrado para {root} en {month}.")
         amounts = defaultdict(float, {k: _exact_sum(v) for k, v in amounts.items()})
         total = float(row.get("amount_usd") or 0)
         reconciled = bool(pieces) and math.isclose(_exact_sum(float(p["amount_usd"] or 0) for p in pieces), total, rel_tol=1e-9, abs_tol=0.00001)
+        if settlement is not None and not reconciled:
+            raise ValueError(f"El detalle de {identity} no coincide con el resumen por tema.")
         cells = {}
         if applied and reconciled:
             for key in row_keys:
@@ -242,9 +255,9 @@ def participant_columns(summary: pl.DataFrame, fragments: pl.DataFrame, snapshot
 
 
 def enrich_tables(tables: dict, summary: pl.DataFrame, frame: pl.LazyFrame, snapshot: dict,
-                  keywords: list[str], scope: str) -> None:
+                  keywords: list[str], scope: str, settlement=None) -> None:
     import pandas as pd
-    names, values = participant_columns(summary, reference_fragments(frame), snapshot, keywords, scope)
+    names, values = participant_columns(summary, reference_fragments(frame), snapshot, keywords, scope, settlement)
     table = tables["resumen por tema"]
     if len(names) * 2 + len(table.columns) > 16384:
         raise ValueError("La cantidad de participantes supera el limite de columnas de Excel.")

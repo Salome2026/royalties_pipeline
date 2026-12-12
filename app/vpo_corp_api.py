@@ -148,6 +148,18 @@ import build_la_juntada_report as la_juntada_report  # noqa: E402
 
 CUSTOM_REPORT_TEMPLATES = [
     {
+        "key": "dj_plaga", "title": "DJ Plaga", "enabled": True, "terms": [],
+        "description": "Regalías por statement y conciliación de cobros entre DJ Plaga e Indyana. El saldo incluye la reserva de terceros y no descuenta pagos anteriores.",
+        "supports_sources": False, "supports_start_month": True, "requires_terms": False,
+        "default_end_month": datetime.now().strftime("%Y-%m"),
+        "options": [
+            {"key": "10022", "label": "10022 · Catálogo histórico", "description": "ONErpm / La Nueva Sangre", "default": True},
+            {"key": "10023", "label": "10023 · Catálogo histórico", "description": "FUGA / Indyana Records", "default": True},
+            {"key": "10024", "label": "10024 · Máster y participaciones", "description": "Todas las cuentas según vigencia", "default": True},
+            {"key": "boxindanga", "label": "Boxindanga", "description": "Anexo informativo fuera del saldo", "default": True},
+        ],
+    },
+    {
         "key": "los_anormales",
         "title": "Regalias Los Anormales",
         "description": "Reporte validado por listado editable de temas/artistas, con summaries por fuente, titulo, statement, DSP, monetizacion, origen, pais y song matches.",
@@ -305,6 +317,8 @@ MART_RELEASE_CACHE_CONFIG: tuple[str, str, str] | None = None
 
 
 class RoyaltyReportJobRequest(BaseModel):
+    custom_template: Literal["dj_plaga"] | None = None
+    include_boxindanga: bool = False
     output: Literal["excel", "executive_pdf", "google_sheet"] = "excel"
     executive_mode: Literal["income", "contractual", "artist_settlement"] = "income"
     contract_artists: list[str] = Field(default_factory=list, max_length=20)
@@ -7530,6 +7544,16 @@ def canonical_royalty_report_params(
     params = request.model_dump(exclude={"output", "executive_mode", "contract_artists", "include_contracts",
                                          "include_associated", "contract_columns"})
     params["keywords"] = normalize_keywords(params.get("keywords") or [])
+    if request.custom_template:
+        from app.royalty_reports.dj_plaga import NUMBERS
+        if (not request.distribution_contract_numbers or not set(request.distribution_contract_numbers) <= NUMBERS
+                or request.output != "excel" or request.period_basis != "statement_period"
+                or request.source or request.account or params["keywords"] or not request.include_contracts
+                or request.contract_columns != "all" or request.detail_mode != "full" or request.raw_limit):
+            raise HTTPException(400, "DJ Plaga requiere contratos seleccionados y el Excel completo por statement.")
+    else:
+        params.pop("custom_template", None)
+        params.pop("include_boxindanga", None)
     if request.distribution_contract_numbers:
         from app.royalty_reports.contract_filter import normalize_numbers
         try:

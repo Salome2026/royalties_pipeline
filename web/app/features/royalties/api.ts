@@ -22,6 +22,8 @@ export type RoyaltyReportOptions = {
 };
 
 export type RoyaltyReportPayload = {
+  custom_template?: "dj_plaga";
+  include_boxindanga?: boolean;
   distribution_contract_numbers?: number[];
   include_contracts?: boolean;
   include_associated?: boolean;

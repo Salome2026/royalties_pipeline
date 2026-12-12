@@ -648,7 +648,7 @@ export function RoyaltyReportModule({ onMessage }: Props) {
                 <span className={`${styles.statusDot} ${styles[job.status]}`} aria-hidden="true" />
                 <div>
                   <strong>{job.params.executive_mode === "artist_settlement" ? "Liquidación individual del artista" : job.params.executive_mode === "contractual" ? "PDF de reparto contractual" : job.output_format === "executive_pdf" ? "PDF ejecutivo" : job.output_format === "google_sheet" ? "Google Sheet" : "Excel detallado"}</strong>
-                  <span>{job.params.distribution_contract_numbers?.length ? `Contratos ${job.params.distribution_contract_numbers.join(", ")}${job.params.keywords?.length ? ` · ${job.params.keywords.join(", ")}` : ""}` : job.params.contract_artists?.join(", ") || job.params.keywords?.join(", ") || "Todas las regalías"} · #{job.id}</span>
+                  <span>{job.params.custom_template === "dj_plaga" && "DJ Plaga · "}{job.params.distribution_contract_numbers?.length ? `Contratos ${job.params.distribution_contract_numbers.join(", ")}${job.params.keywords?.length ? ` · ${job.params.keywords.join(", ")}` : ""}` : job.params.contract_artists?.join(", ") || job.params.keywords?.join(", ") || "Todas las regalías"} · #{job.id}</span>
                 </div>
                 <span className={styles.recentState}>{job.status === "completed" ? "Listo" : job.status === "failed" ? "Error" : job.status === "running" ? "Procesando" : "En cola"}</span>
                 {job.status === "completed" && job.output_format !== "google_sheet" && <ReportDownloadLinks job={job} />}

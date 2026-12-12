@@ -321,6 +321,17 @@ class BigQueryReportBackend:
                     export_bucket=self.export_bucket,
                     contract_selection=self.source_contract_selection(manifest, paths),
                 )
+        settlement = None
+        if request.custom_template == "dj_plaga":
+            from app.royalty_reports.dj_plaga import Settlement, box_filter, box_rows
+            box = None
+            if request.include_boxindanga:
+                box_path, _, _ = self.selection(release, dict(params, source="onerpm", account="la_nueva_sangre"),
+                    complete=False, manifest=dict(manifest, distribution_contract_filter=box_filter()),
+                    paths=paths, policy=policy)
+                box = box_rows(box_path, request.start_month, request.end_month)
+            settlement = Settlement(request.distribution_contract_numbers, request.start_month, request.end_month, box)
+            summary_inputs["settlement"] = settlement
         set_report_job_stage(request.job_id, "building")
         with TemporaryDirectory(dir=output_root) as temp_name:
             output = Path(temp_name)
@@ -348,6 +359,9 @@ class BigQueryReportBackend:
                         detail = tables.pop("detalle", None)
                         if detail is not None and not isinstance(detail, DetailRows):
                             detail = DetailRows.from_frame(detail)
+                        if settlement is not None:
+                            tables = settlement.finish(tables)
+                            params = dict(params, keywords=["DJ Plaga"])
                         files = build_files(report, tables, params, output, detail=detail)["files"]
             self.publications.checked(pin)
             set_report_job_stage(request.job_id, "uploading")

@@ -11,6 +11,7 @@ import { CatalogModule } from "./features/catalog/CatalogModule";
 import { MasterContractsModule } from "./features/master-contracts/MasterContractsModule";
 import type { CatalogInitialFilter } from "./features/catalog/types";
 import { EmployeesModule } from "./features/employees/EmployeesModule";
+import { createRoyaltyReportJob, requestRoyaltyReportJob, royaltyReportJobDownloadUrl, type RoyaltyReportJob } from "./features/royalties/api";
 import { RoyaltyReportModule } from "./features/royalties/RoyaltyReportModule";
 import { SourceMonitorModule } from "./features/source-monitor/SourceMonitorModule";
 import { selectedRoyaltyScope } from './features/wml/WmlScopeControl';
@@ -2188,6 +2189,7 @@ export default function Home() {
   const [customReportSources, setCustomReportSources] = useState<string[]>([]);
   const [customReportSourceAccounts, setCustomReportSourceAccounts] = useState<string[]>([]);
   const [customReportFlags, setCustomReportFlags] = useState<Record<string, boolean>>({});
+  const [plagaJob, setPlagaJob] = useState<RoyaltyReportJob | null>(null);
   const [customReportLoading, setCustomReportLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [participationLoading, setParticipationLoading] = useState(false);
@@ -3715,6 +3717,43 @@ export default function Home() {
       return;
     }
 
+    if (customReportTemplateKey === "dj_plaga") {
+      const numbers = [10022, 10023, 10024].filter(n => customReportFlags[String(n)]);
+      if (!numbers.length) {
+        setMessage({type: "error", text: "Seleccioná al menos un contrato de DJ Plaga."});
+        return;
+      }
+      setCustomReportLoading(true);
+      setPlagaJob(null);
+      try {
+        let job = await createRoyaltyReportJob({
+          custom_template: "dj_plaga", distribution_contract_numbers: numbers,
+          include_boxindanga: Boolean(customReportFlags.boxindanga),
+          start_month: customReportPeriod.startMonth || null, end_month: customReportPeriod.endMonth || null,
+          include_contracts: true, contract_columns: "all", period_basis: "statement_period",
+          source: null, account: null, keywords: [], mode: "any", raw_limit: 0, detail_mode: "full",
+        }, "excel");
+        setPlagaJob(job);
+        while (job.status === "queued" || job.status === "running") {
+          await new Promise(resolve => window.setTimeout(resolve, 4000));
+          job = await requestRoyaltyReportJob(job.id);
+          setPlagaJob(job);
+        }
+        if (job.status !== "completed" || job.params.custom_template !== "dj_plaga") {
+          throw new Error(job.error_message || "No se pudo confirmar el reporte de DJ Plaga.");
+        }
+        const link = document.createElement("a");
+        link.href = royaltyReportJobDownloadUrl(job.id);
+        link.download = job.result_filename || "DJ_Plaga.xlsx";
+        link.click();
+        setMessage({type: "ok", text: "DJ Plaga generado. También está disponible en el historial de Regalías."});
+      } catch (error) {
+        setMessage({type: "error", text: error instanceof Error ? error.message : "Revisá el historial de Regalías."});
+      } finally {
+        setCustomReportLoading(false);
+      }
+      return;
+    }
     const terms = customReportTermList();
     if (customReportRequiresTerms() && terms.length === 0) {
       setMessage({ type: "error", text: "La lista editable no puede quedar vacia." });
@@ -7550,7 +7589,8 @@ export default function Home() {
               <label htmlFor="custom_report_title">Nombre del reporte</label>
               <input
                 id="custom_report_title"
-                value={customReportTitle}
+                readOnly={customReportTemplateKey === "dj_plaga"}
+                value={customReportTemplateKey === "dj_plaga" ? "DJ Plaga" : customReportTitle}
                 onChange={(event) => setCustomReportTitle(event.target.value)}
               />
 
@@ -7668,6 +7708,14 @@ export default function Home() {
                     ? "Script pendiente"
                     : "Descargar Excel"}
               </button>
+              {customReportTemplateKey === "dj_plaga" && plagaJob && (
+                <div aria-live="polite" className="field-help">
+                  Reporte #{plagaJob.id} · {plagaJob.params.start_month || "Inicio"} a {plagaJob.params.end_month || "último statement"} · {plagaJob.params.distribution_contract_numbers?.join(", ")}
+                  {plagaJob.status === "completed" && plagaJob.params.custom_template === "dj_plaga" &&
+                    (plagaJob.download_files?.length ? plagaJob.download_files : [{part: "primary" as const, name: "Descargar Excel"}]).map(file =>
+                      <p key={file.part}><a href={royaltyReportJobDownloadUrl(plagaJob.id, file.part)}>{file.name}</a></p>)}
+                </div>
+              )}
               {lastFile && <p className="filename">{lastFile}</p>}
             </form>
           </section>
