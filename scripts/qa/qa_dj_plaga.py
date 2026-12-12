@@ -80,5 +80,7 @@ class DjPlagaTest(unittest.TestCase):
             self.assertEqual(wb.sheetnames[:2],[SUMMARY,DETAIL])
             self.assertEqual(wb[SUMMARY]["B3"].value,700)
             self.assertEqual(wb[ANNEX]["D2"].value,9000)
+            for sheet, address in [(SUMMARY, "B3"), (DETAIL, "H2"), (DETAIL, "N2"), (ANNEX, "D2")]:
+                self.assertEqual(wb[sheet][address].number_format, '#,##0.00;[Red](#,##0.00);0.00')
             wb.close()
 

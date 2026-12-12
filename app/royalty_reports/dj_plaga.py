@@ -118,7 +118,7 @@ def style(sheet):
             if cell.data_type == "f":
                 cell.data_type = "s"
             if str(sheet.cell(1, cell.column).value).endswith("USD"):
-                cell.number_format = '#,##0.00####;[Red](#,##0.00####);0.00'
+                cell.number_format = '#,##0.00;[Red](#,##0.00);0.00'
             if sheet.title == SUMMARY and cell.row in (3, 14):
                 cell.fill = PatternFill("solid", fgColor="D2F1E8")
                 cell.font = Font(color="074C46", bold=True)
