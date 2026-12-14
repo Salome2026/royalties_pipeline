@@ -1,5 +1,7 @@
 "use client";
 
+import { useContractPropagation, savedMessage } from "./useContractPropagation";
+
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowLeft, FilePenLine, Plus, RefreshCw, Search } from "lucide-react";
 import styles from "./MasterContractsModule.module.css";
@@ -54,23 +56,22 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage, createO
   const duplicate = items.find((item) => item.number !== draft.number && beneficiaryKey(item.label) === beneficiaryKey(draft.label)
     && beneficiaryKey(item.sublabel) === beneficiaryKey(draft.sublabel));
   if (duplicate) errors.push(`El nombre y la variante ya pertenecen al contrato nro. ${duplicate.number}. Usá una variante diferente.`);
+  const propagation = useContractPropagation(draft.number, draft, saving);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!canEdit || saving || !loaded || errors.length || !draft.label.trim()) return;
     setSaving(true);
     try {
-      const response = await fetch("/api/master-contract-distribution", { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ number: draft.number, label: draft.label, sublabel: draft.sublabel, notes: draft.notes,
+      const data = await propagation.submit("/api/master-contract-distribution", { number: draft.number, label: draft.label, sublabel: draft.sublabel, notes: draft.notes,
           source_accounts: draft.source_accounts, catalog_from: draft.catalog_from, catalog_until: draft.catalog_until,
           master_pool_percent: draft.agreement.master_pool_percent, company_name: draft.agreement.company_name,
-          distribution_recipients: draft.agreement.distribution_recipients ?? null, expected_version: draft.version }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "No se pudo guardar el contrato.");
+          distribution_recipients: draft.agreement.distribution_recipients ?? null, expected_version: draft.version });
+      if (!data) return;
       const saved = data as DistributionContract;
       setItems((current) => [...current.filter((item) => item.number !== saved.number), saved].sort((a, b) => a.number - b.number));
       setDraft(contractDraft(saved));
       onUse?.(saved);
-      onMessage({ type: "ok", text: `Contrato nro. ${saved.number} guardado. Ya podés aplicarlo a los temas de distribución.` });
+      onMessage({ type: "ok", text: savedMessage(data) });
     } catch (error) {
       onMessage({ type: "error", text: error instanceof Error ? error.message : "No se pudo guardar el contrato." });
     } finally { setSaving(false); }
@@ -108,9 +109,10 @@ export function DistributionContractsPanel({ canEdit, onBack, onMessage, createO
         <ContractConditionsEditor value={draft} onChange={patch => setDraft({ ...draft, ...patch })} disabled={!canEdit || saving} catalogConditions />
         {changed && errors.map((error) => <p className={styles.warning} key={error}>{error}</p>)}
         <label className={styles.notesLabel}>Notas<textarea rows={3} maxLength={3000} disabled={!canEdit || saving} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
-        <p className={styles.fieldHint}>Al aplicar el contrato se completan estos campos. Cada tema conserva su reparto y su vigencia.</p>
+        <p className={styles.fieldHint}>El porcentaje de comercialización determina cuánto queda para el artista principal. Cada ficha conserva sus cuentas y su vigencia.</p>
         {selected && <p className={styles.auditLine}>Último guardado: {selected.updated_at} por {selected.updated_by}.</p>}
-        {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={!loaded || saving || !changed || !draft.label.trim() || errors.length > 0}><FilePenLine size={16} />{saving ? "Guardando..." : onUse ? "Guardar contrato y usar en el tema" : "Guardar contrato"}</button></div>}
+        {canEdit && propagation.fields}
+        {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={propagation.blocked || !loaded || saving || !changed || !draft.label.trim() || errors.length > 0}><FilePenLine size={16} />{saving ? "Guardando..." : propagation.label || (onUse ? "Guardar contrato y usar en el tema" : "Guardar contrato")}</button></div>}
       </form>
     </div>
   </section>;

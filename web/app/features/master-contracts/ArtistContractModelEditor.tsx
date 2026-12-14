@@ -1,5 +1,7 @@
 "use client";
 
+import { useContractPropagation, savedMessage } from "./useContractPropagation";
+
 import { useEffect, useState, type FormEvent } from "react";
 import { PoolsAllocationEditor } from "./PoolsAllocationEditor";
 import { ContractConditionsEditor } from "./ContractConditionsEditor";
@@ -39,18 +41,17 @@ export function ArtistContractModelEditor({ model, initialArtist, canEdit, onMes
   const preview = repartition(draft.agreement, allocation);
   if (!preview) errors.push("Completá las bolsas, titulares y participaciones; el reparto debe sumar 100%.");
   if (draft.source_accounts && !draft.source_accounts.length) errors.push("Seleccioná el alcance del contrato.");
+  const propagation = useContractPropagation(draft.number, draft, saving);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (saving || !canEdit || errors.length) return;
     setSaving(true);
     try {
-      const response = await fetch("/api/master-contract-templates", { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, agreement: { ...draft.agreement, source_accounts: draft.source_accounts }, expected_version: draft.version }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "No se pudo guardar el contrato.");
+      const data = await propagation.submit("/api/master-contract-templates", { ...draft, agreement: { ...draft.agreement, source_accounts: draft.source_accounts }, expected_version: draft.version });
+      if (!data) return;
       setDraft(fromModel(data));
       onSaved(data);
-      onMessage({ type: "ok", text: `Contrato de artista ${data.number} guardado. Ya podés aplicarlo a las fichas.` });
+      onMessage({ type: "ok", text: savedMessage(data) });
     } catch (error) { onMessage({ type: "error", text: error instanceof Error ? error.message : "No se pudo guardar." }); }
     finally { setSaving(false); }
   }
@@ -73,6 +74,7 @@ export function ArtistContractModelEditor({ model, initialArtist, canEdit, onMes
     <label className={styles.notesLabel}>Notas<textarea disabled={!canEdit || saving} maxLength={3000} value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
     {preview && <div className={styles.previewRows}>{preview.map(row => <div key={beneficiaryKey(row.artist)}><span>{row.artist}</span><strong>{row.percent.toLocaleString("es-AR", { maximumFractionDigits: 4 })}%</strong></div>)}</div>}
     {changed && errors.map(error => <p key={error} className={styles.warning}>{error}</p>)}
-    {canEdit && <button className={styles.primaryButton} type="submit" disabled={saving || !changed || errors.length > 0}>{saving ? "Guardando…" : saveLabel || "Guardar contrato de artista"}</button>}
+    {canEdit && propagation.fields}
+    {canEdit && <button className={styles.primaryButton} type="submit" disabled={propagation.blocked || saving || !changed || errors.length > 0}>{saving ? "Guardando…" : propagation.label || saveLabel || "Guardar contrato de artista"}</button>}
   </form>;
 }

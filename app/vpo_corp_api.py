@@ -9073,6 +9073,52 @@ def get_master_contract_distribution(
     return {"items": items, "total": len(items)}
 
 
+class ContractPropagationRequest(BaseModel):
+    contract: MasterDistributionContractSaveRequest | MasterArtistTemplateSaveRequest | MasterArtistContractSaveRequest
+    mode: Literal["history", "month"]
+    month: str | None = Field(default=None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class _ContractPreview(Exception):
+    """Exit operational_connect with a rollback even after validating the new version."""
+
+
+@app.put("/master-contract-propagation")
+def update_linked_contracts(
+    request: ContractPropagationRequest,
+    x_vpo_api_key: str | None = Header(default=None),
+    x_vpo_username: str | None = Header(default=None),
+):
+    require_api_key(x_vpo_api_key)
+    from app.contract_propagation import propagate
+    from app.distribution_contracts import (number_artist_contract, require_distribution_scope,
+                                            save_artist_template, save_distribution_contract)
+    contract = request.contract
+    if not contract.expected_version or (request.mode == "month") != bool(request.month):
+        raise HTTPException(400, "Revisá la versión y el mes de aplicación.")
+    try:
+        with operational_connect() as conn:
+            actor = require_master_contract_user(conn, x_vpo_username, "edit")
+            require_distribution_scope(conn)
+            if isinstance(contract, MasterArtistContractSaveRequest):
+                saved = save_artist_contract(conn, contract.model_dump(), expected_version=contract.expected_version, actor=actor)
+                saved["number"] = number_artist_contract(conn, saved, actor=actor)
+                saved["template_type"] = "artist_beneficiaries"
+            else:
+                save = save_artist_template if isinstance(contract, MasterArtistTemplateSaveRequest) else save_distribution_contract
+                saved = save(conn, contract.model_dump(), number=contract.number,
+                             expected_version=contract.expected_version, actor=actor)
+            summary = propagate(conn, saved, actor, request.month, request.token)
+            if not request.token:
+                raise _ContractPreview()
+            return {**saved, "propagation": {k: summary[k] for k in ("count", "skipped")}}
+    except _ContractPreview:
+        return {"preview": summary}
+    except ValueError as exc:
+        raise HTTPException(409 if "cambió desde" in str(exc) else 400, str(exc)) from exc
+
+
 @app.put("/master-contract-distribution")
 def put_master_contract_distribution(
     request: MasterDistributionContractSaveRequest,

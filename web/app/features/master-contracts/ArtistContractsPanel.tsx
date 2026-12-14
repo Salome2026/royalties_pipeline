@@ -1,5 +1,7 @@
 "use client";
 
+import { useContractPropagation, savedMessage } from "./useContractPropagation";
+
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, FilePenLine, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import styles from "./MasterContractsModule.module.css";
@@ -140,21 +142,17 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
     setDraft(blankDraft());
   }
 
+  const propagation = useContractPropagation(selected?.number, draft, saving);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!canEdit || errors.length || draft.has_contract === null) return;
     setSaving(true);
     try {
-      const response = await fetch("/api/master-contract-artists", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, indyana_percent: draft.beneficiaries.find((item) => beneficiaryKey(item.name) === "indyana")?.percent ?? 0, expected_version: draft.version }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "No se pudo guardar el contrato.");
+      const data = await propagation.submit("/api/master-contract-artists", { ...draft, indyana_percent: draft.beneficiaries.find((item) => beneficiaryKey(item.name) === "indyana")?.percent ?? 0, expected_version: draft.version });
+      if (!data) return;
       setSelectedKey(`artist:${data.artist_key}`);
       setDraft(contractDraft(data));
-      onMessage({ type: "ok", text: "Contrato guardado. Solo se sugerirá en fichas nuevas; los repartos guardados no cambiaron." });
+      onMessage({ type: "ok", text: savedMessage(data) });
       const updated = await load();
       if (updated) onSaved?.(updated);
       onUseArtist?.(data);
@@ -248,7 +246,8 @@ export function ArtistContractsPanel({ canEdit, onBack, onMessage, initialArtist
           <label className={styles.notesLabel}>Notas<textarea rows={3} maxLength={3000} disabled={!canEdit} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></label>
           <p className={styles.safetyNote}>Una ficha de ISRC puede tener un reparto distinto. Los repartos cerrados se usan automáticamente en dashboards y reportes contractuales.</p>
           {selected && <p className={styles.auditLine}>Último guardado: {selected.updated_at} por {selected.updated_by}.</p>}
-          {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={saving || !changed || errors.length > 0 || draft.has_contract === null}><FilePenLine size={16} />{saving ? "Guardando..." : onUseArtist ? "Guardar contrato y usar en el tema" : "Guardar contrato"}</button></div>}
+          {canEdit && propagation.fields}
+          {canEdit && <div className={styles.actions}><button type="submit" className={styles.primaryButton} disabled={propagation.blocked || saving || !changed || errors.length > 0 || draft.has_contract === null}><FilePenLine size={16} />{saving ? "Guardando..." : propagation.label || (onUseArtist ? "Guardar contrato y usar en el tema" : "Guardar contrato")}</button></div>}
         </form>}
         </div>
       </div>
