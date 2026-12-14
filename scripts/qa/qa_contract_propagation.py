@@ -99,6 +99,11 @@ class ContractUpdates(unittest.TestCase):
             sql("INSERT INTO master_contract_change_drafts VALUES ('B','pending')")
             fixture.conn.commit()
             request = api.ContractPropagationRequest(contract=dict(self.new, expected_version=1), mode="history")
+            with patch.object(api, "require_master_contract_user", side_effect=["tester", api.HTTPException(403)]) as access:
+                with self.assertRaises(api.HTTPException) as denied:
+                    api.update_linked_contracts(request)
+                self.assertEqual(denied.exception.status_code, 403)
+                access.assert_called_with(fixture, "tester", "approve")
             preview = api.update_linked_contracts(request)["preview"]
             self.assertEqual((preview["count"], preview["skipped"]), (1, 1))
             self.assertEqual(store.list_distribution_contracts(fixture)[0]["version"], 1)

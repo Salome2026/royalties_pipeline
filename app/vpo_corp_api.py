@@ -9101,6 +9101,7 @@ def update_linked_contracts(
         with operational_connect() as conn:
             actor = require_master_contract_user(conn, x_vpo_username, "edit")
             require_distribution_scope(conn)
+            require_master_contract_user(conn, actor, "approve")
             if isinstance(contract, MasterArtistContractSaveRequest):
                 saved = save_artist_contract(conn, contract.model_dump(), expected_version=contract.expected_version, actor=actor)
                 saved["number"] = number_artist_contract(conn, saved, actor=actor)
