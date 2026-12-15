@@ -80,7 +80,98 @@ def identity_evidence(isrc: str, catalog_row: dict[str, Any], *, client: Any = N
             bigquery.ArrayQueryParameter("saved_codes", "STRING", [json.dumps(row, separators=(",", ":")) for row in seeds.get("saved_codes", [])]),
         ],
     )
-    return [dict(row) for row in query_client.query(sql, job_config=config, location=DEFAULT_LOCATION).result(timeout=60)]
+    from google.api_core.exceptions import GoogleAPICallError
+    from app.master_contract_income import _billing_limit
+    try:
+        return [dict(row) for row in query_client.query(sql, job_config=config, location=DEFAULT_LOCATION).result(timeout=60)]
+    except GoogleAPICallError as exc:
+        if not _billing_limit(exc):
+            raise
+    return _partitioned_identity_evidence(query_client, config)
+
+
+def _partitioned_identity_evidence(client, config):
+    """Discover global membership before reading bounded, disjoint windows.
+
+    Partitioning the original join directly would miss occurrences whose seed
+    appears in a different month, including evidence that a code is shared.
+    """
+    from app.master_contract_income import STATEMENT_WINDOW, _statement_rows
+    table = f"{DEFAULT_PROJECT}.{DEFAULT_DATASET}.royalty_statement_fact"
+    seed_sql = f"""
+    SELECT DISTINCT c.kind, c.value,
+      IF(c.kind = 'TRACK', s.source, '') AS scope_source,
+      IF(c.kind = 'TRACK', s.account, '') AS scope_account
+    FROM `{table}` s, UNNEST([
+      STRUCT('UPC' AS kind, s.product_upc AS value),
+      STRUCT('VIDEO' AS kind, s.video_id AS value),
+      STRUCT('TRACK' AS kind, s.track_id AS value)
+    ]) c
+    WHERE s.release_id = @release_id AND c.value IS NOT NULL AND c.value != ''
+      AND (s.asset_isrc = @isrc OR s.asset_isrc IN UNNEST(@review_isrcs)
+        OR (@include_unassigned AND COALESCE(s.asset_isrc, '') = ''))
+      {STATEMENT_WINDOW}
+    """
+    fields = ('kind', 'value', 'scope_source', 'scope_account')
+    found = _statement_rows(client, config, seed_sql, alias='s', include_undated=True)
+    codes = {tuple(row[name] for name in fields) for row in found}
+    params = {p.name: p for p in config.query_parameters}
+    codes.update(('UPC', value, '', '') for value in params['upcs'].values)
+    codes.update(('VIDEO', value, '', '') for value in params['videos'].values)
+    for saved in params['saved_codes'].values:
+        kind, value, source, account = json.loads(saved)
+        codes.add((kind, value, source if kind == 'TRACK' else '', account if kind == 'TRACK' else ''))
+    sql = f"""
+    WITH facts AS (
+      SELECT source, account, asset_isrc, product_upc, video_id, track_id,
+             title, artist, catalog_number, content_origin, channel_id, source_sheet, statement_month
+      FROM `{table}` WHERE release_id = @release_id
+    ), codes AS (
+      SELECT f.*, code.kind, code.value,
+        IF(code.kind = 'TRACK', source, '') AS scope_source,
+        IF(code.kind = 'TRACK', account, '') AS scope_account
+      FROM facts f, UNNEST([
+        STRUCT('UPC' AS kind, product_upc AS value),
+        STRUCT('VIDEO' AS kind, video_id AS value),
+        STRUCT('TRACK' AS kind, track_id AS value)
+      ]) code WHERE code.value IS NOT NULL AND code.value != ''
+    ), seeds AS (SELECT * FROM UNNEST(@seed_codes))
+    SELECT c.kind, c.value AS code, c.source, c.account,
+      ARRAY_AGG(DISTINCT NULLIF(c.asset_isrc, '') IGNORE NULLS) AS isrcs,
+      ARRAY_AGG(DISTINCT NULLIF(c.title, '') IGNORE NULLS) AS titles,
+      ARRAY_AGG(DISTINCT NULLIF(c.artist, '') IGNORE NULLS) AS artists,
+      ARRAY_AGG(DISTINCT NULLIF(c.content_origin, '') IGNORE NULLS) AS content_origins,
+      ARRAY_AGG(DISTINCT TO_JSON_STRING(STRUCT(c.title AS title,c.artist AS artist,c.channel_id AS channel_id,c.source_sheet AS source_sheet))) AS source_contexts,
+      LOGICAL_AND(COALESCE(c.content_origin, '') = 'UGC / Content ID') AS only_ugc_rows,
+      LOGICAL_OR(COALESCE(c.asset_isrc, '') != '') AS has_identified_rows,
+      LOGICAL_OR(COALESCE(c.asset_isrc, '') = '') AS has_unassigned_rows,
+      LOGICAL_OR(c.source = 'ada' AND COALESCE(c.asset_isrc, '') = ''
+        AND COALESCE(c.catalog_number, '') != '') AS native_ada_product
+    FROM codes c JOIN seeds s USING (kind, value, scope_source, scope_account)
+    WHERE TRUE {STATEMENT_WINDOW}
+    GROUP BY c.kind, c.value, c.source, c.account
+    """
+    merged = {}
+    ordered = sorted(codes)
+    arrays = ('isrcs', 'titles', 'artists', 'content_origins', 'source_contexts')
+    for start in range(0, len(ordered), 1000):
+        scoped = bigquery.QueryJobConfig.from_api_repr(config.to_api_repr())
+        scoped.query_parameters = [*scoped.query_parameters, bigquery.ArrayQueryParameter(
+            'seed_codes', 'STRUCT', [bigquery.StructQueryParameter(None, *[
+                bigquery.ScalarQueryParameter(name, 'STRING', value) for name, value in zip(fields, code)
+            ]) for code in ordered[start:start + 1000]])]
+        for row in _statement_rows(client, scoped, sql, alias='c', include_undated=True):
+            key = tuple(row[name] for name in ('kind', 'code', 'source', 'account'))
+            item = merged.setdefault(key, {**row, **{name: set() for name in arrays},
+                'only_ugc_rows': True, 'has_identified_rows': False,
+                'has_unassigned_rows': False, 'native_ada_product': False})
+            for name in arrays:
+                item[name].update(row.get(name) or [])
+            item['only_ugc_rows'] &= bool(row['only_ugc_rows'])
+            for name in ('has_identified_rows', 'has_unassigned_rows', 'native_ada_product'):
+                item[name] |= bool(row[name])
+    return [{**item, **{name: sorted(item[name]) for name in arrays}}
+            for _, item in sorted(merged.items())]
 
 
 def review_identity_evidence(release_id: str, catalog: list[dict], choices: dict[str, list[dict]], *, client=None) -> list[dict]:

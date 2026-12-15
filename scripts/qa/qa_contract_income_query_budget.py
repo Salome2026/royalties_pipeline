@@ -11,6 +11,7 @@ from google.cloud import bigquery
 from app.catalog_refresh import pin_report_dashboard, dashboard_snapshot_table
 from app.royalty_reports.contract_query import contract_income_rows, query_contract_income, PARTITION_SCOPE
 from scripts.qa.qa_contractual_associations import request, snapshot, row, ISRC
+from app.master_contract_associations import identity_evidence
 
 
 class ContractIncomeBudgetTests(unittest.TestCase):
@@ -118,6 +119,60 @@ class ContractIncomeBudgetTests(unittest.TestCase):
             return bad.query(*args, **kwargs)
         with self.assertRaisesRegex(RuntimeError, "inventario"):
             contract_income_rows(SimpleNamespace(query=query), sql, params, "test.dataset.history", 5_000_000_000)
+
+    def test_association_review_preserves_shared_and_undated_evidence_across_windows(self):
+        calls = []
+        def query(sql, job_config, location):
+            self.assertEqual(job_config.maximum_bytes_billed, 5_000_000_000)
+            params = {p.name: p for p in job_config.query_parameters}
+            self.assertEqual(params['release_id'].value, 'frozen-release')
+            calls.append((sql, params))
+            if 'SELECT DISTINCT DATE_TRUNC(statement_month' in sql:
+                values = [{'month': date(2025, 12, 1)}, {'month': date(2026, 1, 1)}]
+            elif 'window_start' not in params and 'statement_month IS NULL' not in sql:
+                raise InternalServerError('Query exceeded limit for bytes billed: 5000000000')
+            elif 'SELECT DISTINCT c.kind, c.value' in sql:
+                # The seed only exists in 2025. Its other occurrences must still
+                # be read in 2026 and in the undated partition.
+                values = [{'kind': 'VIDEO', 'value': 'shared-video', 'scope_source': '', 'scope_account': ''}] if params.get('window_start') and params['window_start'].value.year == 2025 else []
+            else:
+                seeds = params['seed_codes'].values
+                normalized = [tuple(p.struct_values[n] for n in ('kind','value','scope_source','scope_account')) for p in seeds]
+                self.assertIn(('VIDEO','shared-video','',''), normalized)
+                self.assertIn(('TRACK','saved-track','fuga','account'), normalized)
+                self.assertIn(('UPC','catalog-upc','',''), normalized)
+                undated = 'statement_month IS NULL' in sql
+                old = not undated and params['window_start'].value.year == 2025
+                values = [{'kind':'VIDEO','code':'shared-video','source':'fuga','account':'account',
+                    'isrcs':['first-isrc'] if old else ['other-isrc'] if not undated else [],
+                    'titles':['old title'] if old else ['new title'], 'artists':['Artist'],
+                    'content_origins':['UGC / Content ID'] if old else ['Official'],
+                    'source_contexts':['old'] if old else ['new'], 'only_ugc_rows':old,
+                    'has_identified_rows':not undated, 'has_unassigned_rows':undated,
+                    'native_ada_product':False}]
+            return SimpleNamespace(result=lambda **kwargs: values)
+        seeds={'isrcs':[ISRC], 'upcs':['catalog-upc'], 'videos':[],
+               'saved_codes':[('TRACK','saved-track','fuga','account')]}
+        rows=identity_evidence('',{},client=SimpleNamespace(query=query),release_id='frozen-release',_review_seeds=seeds)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['isrcs'],['first-isrc','other-isrc'])
+        self.assertEqual(rows[0]['titles'],['new title','old title'])
+        self.assertEqual(rows[0]['content_origins'],['Official','UGC / Content ID'])
+        self.assertFalse(rows[0]['only_ugc_rows'])
+        self.assertTrue(rows[0]['has_identified_rows'])
+        self.assertTrue(rows[0]['has_unassigned_rows'])
+        self.assertEqual(rows[0]['source_contexts'],['new','old'])
+        self.assertTrue(any('s.statement_month IS NULL' in sql for sql,_ in calls))
+        self.assertTrue(any('c.statement_month IS NULL' in sql for sql,_ in calls))
+
+    def test_association_review_does_not_hide_permission_or_partition_failures(self):
+        client=MagicMock();client.query.side_effect=Forbidden('Access denied')
+        with self.assertRaises(Forbidden):identity_evidence(ISRC,{},client=client,release_id='release')
+        self.assertEqual(client.query.call_count,1)
+        with patch('app.master_contract_associations._partitioned_identity_evidence',side_effect=Forbidden('Unreadable month')):
+            client.query.side_effect=InternalServerError('Query exceeded limit for bytes billed: 5000000000')
+            with self.assertRaisesRegex(Forbidden,'Unreadable month'):
+                identity_evidence(ISRC,{},client=client,release_id='release')
 
 
 if __name__ == "__main__":
