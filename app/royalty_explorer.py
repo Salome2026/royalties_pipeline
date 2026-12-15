@@ -27,7 +27,7 @@ from app.bigquery_dashboard import (dashboard_client, month_date,
 from app.master_contracts import validate_split, _period_start, _period_end
 from app.contract_scope import source_accounts, matches_source
 from app.royalty_reports.contractual import allocation_rows, beneficiary_key, round_money, settle_amounts
-from app.royalty_reports.contract_snapshot import (published_catalog_frame, contract_catalog_rows,
+from app.royalty_reports.contract_snapshot import (published_catalog_frame, contract_catalog_rows, catalog_with_contract_videos,
                                                  freeze_contract_associations)
 from app.royalty_reports.excel_contracts import _contract_names, _credit_names
 from app.royalty_reports.manifests import build_gcs_input_manifest
@@ -170,7 +170,8 @@ def _context(manifest_json: str, registry_json: str) -> dict:
     contracts = json.loads(registry_json)
     catalog, tracks = catalog_data(manifest_json)
     today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
-    snapshot = {"schema_version": 1, "artists": [], "catalog": tracks, "contracts": contracts, "as_of": today}
+    snapshot = {"schema_version": 1, "artists": [], "catalog": catalog_with_contract_videos(tracks, contracts),
+                "contracts": contracts, "as_of": today}
     frame = published_catalog_frame(storage.Client(), manifest)
     from app.royalty_reports.contract_identity import cached_ranking_guard
     guard = cached_ranking_guard(manifest)

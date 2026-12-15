@@ -36,6 +36,43 @@ def project_context():
 
 
 class ExplorerTests(unittest.TestCase):
+    def test_created_video_file_reaches_association_bindings_and_contractual_rules(self):
+        ctx = context()
+        root = "VIDEO:abcdefghijk"
+        video = deepcopy(ctx["snapshot"]["contracts"][0])
+        video["isrc"] = root
+        video["split"]["video_title"] = "Video independiente"
+        agreement = video["split"]["agreements"][0]
+        agreement.update(master_pool_percent=70, owners=[{"name": "Indyana", "percent": 100}], owner_split_mode="percent")
+        allocation = {"principal": "Artista", "principal_percent": 30, "principal_rule": {"treatment": "direct"},
+                      "participants": [], "indyana_percent": None, "apply_guest_contracts": False}
+        agreement["allocation"] = allocation
+        video["split"].update(allocation)
+        contracts = [*ctx["snapshot"]["contracts"], video]
+        native_catalog = deepcopy(ctx["snapshot"]["catalog"])
+        slot = {"source": "fuga", "account": "indyana", "sheet": "", "month": "2026-07", "kind": "ID", "code": "abcdefghijk"}
+        owner_key = json.dumps(list(slot.values()), separators=(",", ":"))
+        frozen = {"associations": {"ranking_owners": {owner_key: {"isrc": root, "amount_usd": 100, "raw_rows": 2}}}}
+        ex._context.cache_clear()
+        try:
+            with patch.object(ex, "catalog_data", return_value=(ctx["catalog"], native_catalog)), \
+                 patch.object(ex, "published_catalog_frame"), patch.object(ex.storage, "Client"), \
+                 patch.object(guard, "cached_ranking_guard", return_value=frozenset()), \
+                 patch.object(ex, "freeze_contract_associations", return_value=frozen) as freeze, \
+                 patch.object(ex, "_job", return_value=[{**slot, "amount_usd": 100, "raw_rows": 2}]):
+                result = ex._context(json.dumps({"release_id": "release-a"}), json.dumps(contracts))
+            self.assertIn(root, {row["isrc"] for row in freeze.call_args.args[0]["catalog"]})
+            self.assertEqual(result["bindings"], [{**slot, "root": root}])
+            _, rules, _ = ex.compiled_rules(result, "Artista")
+            self.assertEqual({row["root"]: row["percent"] for row in rules}, {"ARDL12600001": 6, root: 30})
+            result["snapshot"]["contracts"][-1]["is_closed"] = False
+            tracks, rules, _ = ex.compiled_rules(result, "Artista")
+            self.assertEqual(next(row["reason"] for row in tracks if row["root"] == root), "Contrato abierto o sin definir")
+            self.assertEqual([row["root"] for row in rules], ["ARDL12600001"])
+            self.assertEqual(native_catalog, ctx["snapshot"]["catalog"])
+        finally:
+            ex._context.cache_clear()
+
     def test_complete_rankings_default_for_juntada_and_opt_in_for_dashboard(self):
         from app import vpo_corp_api as api
         for username, expected in [('hernanlda', True), ('rubene', False), ('otro', False)]:

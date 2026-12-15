@@ -157,7 +157,8 @@ def confirmed_participant_exclusions(artists: list[str], contracts: list[dict]) 
     return result
 
 
-def freeze_contract_snapshot(artists: list[str], catalog: list[dict], contracts: list[dict]) -> dict:
+def catalog_with_contract_videos(catalog: list[dict], contracts: list[dict]) -> list[dict]:
+    """Keep native tracks and add only explicitly created contractual video files."""
     from app.contract_video import is_video_root
     catalog = list(catalog)
     for record in contracts:
@@ -165,6 +166,11 @@ def freeze_contract_snapshot(artists: list[str], catalog: list[dict], contracts:
             split = record["split"]
             catalog.append({"isrc": record["isrc"], "title": split.get("video_title") or record["isrc"],
                             "artists_informed": split.get("principal") or "", "artist_variants": ""})
+    return catalog
+
+
+def freeze_contract_snapshot(artists: list[str], catalog: list[dict], contracts: list[dict]) -> dict:
+    catalog = catalog_with_contract_videos(catalog, contracts)
     known = {artist_key(name): name for name in contract_artist_names(contracts, catalog)}
     if any(artist_key(name) not in known for name in artists):
         raise ValueError("Elegí artistas o proyectos del catálogo.")

@@ -120,6 +120,13 @@ their gross amount/row counts. Workers reconcile them before applying contracts,
 retain blank native codes and distinct items, and preserve v1/v2 reproducibility.
 Uncovered selected income remains present with empty contractual allocations.
 
+The contractual dashboard also includes explicitly created standalone video
+files in its contract snapshot, using the same projection as individual reports.
+Their confirmed native video references reconcile before allocations are applied.
+Closed video files use their saved percentages, dates and distributor scopes;
+open files remain pending. This does not create ISRCs or change catalog identity,
+ordinary income, units or unassigned videos without a created contract file.
+
 - Choices are Automatic, Include or Discard; absence of a choice for a doubtful
   proposal means Pending, not Discard.
 - A decision groups the same video/UPC across its source accounts. Platform
